@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { CheatPose, CheatSetup } from './cheating';
 
 export type HairStyle = 'short' | 'side' | 'bob' | 'ponytail' | 'bun' | 'bangs';
 
@@ -27,11 +28,18 @@ export interface StudentProfile {
   writeSpeed: number;
   writeIntensity: number;
   phase: number;
+  /** 이 학생의 부정행위 설정. null이면 시험만 본다. */
+  cheat: CheatSetup | null;
 }
 
 export interface StudentNpc {
   group: THREE.Group;
   profile: StudentProfile;
+  /**
+   * 현재 재생할 부정행위 포즈를 지정한다.
+   * null을 넘기면 기존 응시 자세로 부드럽게 돌아간다.
+   */
+  setCheatPose(pose: CheatPose | null): void;
   update(dt: number): void;
 }
 
@@ -141,6 +149,43 @@ function addGlasses(head: THREE.Group, headW: number, headH: number, headD: numb
   head.add(box(0.012, 0.012, headD * 0.6, frame, -headW * 0.5, y + headH * 0.08, -headD * 0.25));
   head.add(box(0.012, 0.012, headD * 0.6, frame, headW * 0.5, y + headH * 0.08, -headD * 0.25));
 }
+
+/** 손에 쥐는 휴대전화 소품. 화면이 손바닥 위쪽을 향한다. */
+function buildPhone() {
+  const phone = new THREE.Group();
+  phone.name = 'phone';
+  const body = standard('#14181e', 0.42, 0.32);
+  const screen = new THREE.MeshStandardMaterial({
+    color: '#233a4d',
+    emissive: '#9fd8ff',
+    emissiveIntensity: 1.1,
+    roughness: 0.22,
+    metalness: 0.08,
+  });
+  phone.add(box(0.086, 0.014, 0.158, body, 0, 0, 0));
+  phone.add(box(0.072, 0.004, 0.138, screen, 0, 0.009, -0.004));
+  phone.position.set(0, 0.04, -0.014);
+  return phone;
+}
+
+/** 손에 쥐는 커닝페이퍼 소품. */
+function buildCheatSheet() {
+  const sheet = new THREE.Group();
+  sheet.name = 'cheatSheet';
+  const paper = standard('#f4f0da', 0.94);
+  const ink = standard('#5a6780', 0.9);
+  sheet.add(box(0.132, 0.006, 0.168, paper, 0, 0, 0));
+  sheet.add(box(0.092, 0.002, 0.006, ink, 0, 0.0045, -0.032));
+  sheet.add(box(0.104, 0.002, 0.006, ink, 0, 0.0045, 0.004));
+  sheet.add(box(0.072, 0.002, 0.006, ink, 0, 0.0045, 0.04));
+  sheet.position.set(0, 0.04, -0.006);
+  sheet.rotation.x = -0.62;
+  return sheet;
+}
+
+/** 프레임 독립적인 지수 감쇠. 값이 목표로 부드럽게 이동한다. */
+const damp = (current: number, target: number, lambda: number, dt: number) =>
+  current + (target - current) * (1 - Math.exp(-lambda * dt));
 
 /** 자기 자리에 앉아 시험을 보는 학생 NPC. 플레이어를 인식하지 않는다. */
 export function createStudentNpc(profile: StudentProfile): StudentNpc {
@@ -266,14 +311,31 @@ export function createStudentNpc(profile: StudentProfile): StudentNpc {
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
 
+  // 부정행위 소품: 평소에는 숨겨 두고 해당 행동 중에만 보인다.
+  const phone = buildPhone();
+  phone.visible = false;
+  rightArm.hand.add(phone);
+
+  const cheatSheet = buildCheatSheet();
+  cheatSheet.visible = false;
+  leftArm.hand.add(cheatSheet);
+
   const headBase = -profile.bow;
   const rightElbowBase = rightArm.elbow.rotation.x;
   const leftElbowBase = leftArm.elbow.rotation.x;
   let t = profile.phase;
 
+  let cheatPose: CheatPose | null = null;
+  let lastCheatPose: CheatPose | null = null;
+  let cheatBlend = 0;
+
   return {
     group,
     profile,
+    setCheatPose(pose) {
+      cheatPose = pose;
+      if (pose) lastCheatPose = pose;
+    },
     update(dt) {
       if (dt <= 0) return;
       t += dt;
@@ -282,23 +344,112 @@ export function createStudentNpc(profile: StudentProfile): StudentNpc {
       const slow = Math.sin(t * 0.65 + profile.phase * 0.7);
       const effort = 0.5 + 0.5 * Math.sin(t * 0.31 + profile.phase * 1.3);
 
-      // 오른손으로 문제를 푸는 동작
-      rightArm.elbow.rotation.x =
-        rightElbowBase +
-        (0.02 + effort * 0.035) * profile.writeIntensity +
-        stroke * 0.018 * profile.writeIntensity;
-      rightArm.elbow.rotation.z = stroke * 0.028 * profile.writeIntensity;
-      rightArm.hand.position.y = -0.305 + Math.abs(stroke) * 0.005;
+      // 기본 응시 자세 (책상 위에서 필기)
+      const base = {
+        headX: headBase + slow * 0.012 + stroke * 0.008,
+        headY: 0,
+        headZ: slow * 0.008,
+        torsoX: -lean + Math.sin(t * 0.9 + profile.phase) * 0.005,
+        torsoY: 0,
+        torsoZ: Math.sin(t * 0.43 + profile.phase) * 0.004,
+        rightShoulderX: shoulderAngle,
+        rightShoulderZ: 0.06,
+        rightElbowX:
+          rightElbowBase +
+          (0.02 + effort * 0.035) * profile.writeIntensity +
+          stroke * 0.018 * profile.writeIntensity,
+        rightElbowZ: stroke * 0.028 * profile.writeIntensity,
+        leftShoulderX: shoulderAngle,
+        leftShoulderZ: -0.06,
+        leftElbowX: leftElbowBase - 0.045 + slow * 0.012,
+        leftElbowZ: -0.02 + slow * 0.01,
+        handY: -0.305 + Math.abs(stroke) * 0.005,
+      };
 
-      // 왼손은 시험지를 누르고 있음
-      leftArm.elbow.rotation.x = leftElbowBase - 0.045 + slow * 0.012;
-      leftArm.elbow.rotation.z = -0.02 + slow * 0.01;
+      // 부정행위 진입/복귀는 블렌딩으로 처리해 자세가 튀지 않게 한다.
+      cheatBlend = damp(cheatBlend, cheatPose ? 1 : 0, cheatPose ? 4.2 : 2.6, dt);
 
-      // 호흡 · 고개 끄덕임
-      head.rotation.x = headBase + slow * 0.012 + stroke * 0.008;
-      head.rotation.z = slow * 0.008;
-      torso.rotation.x = -lean + Math.sin(t * 0.9 + profile.phase) * 0.005;
-      torso.rotation.z = Math.sin(t * 0.43 + profile.phase) * 0.004;
+      const active = cheatPose ?? lastCheatPose;
+      let target = base;
+      if (active && cheatBlend > 0.0005) {
+        const ct = active.time;
+        const cheatTorsoX = -lean + 0.03;
+
+        if (active.kind === 'phone') {
+          // 책상 아래에서 오른손으로 휴대전화를 확인한다.
+          target = {
+            ...base,
+            headX: headBase - 0.32 + Math.sin(ct * 1.3) * 0.02,
+            headY: -0.07 + Math.sin(ct * 0.55) * 0.015,
+            headZ: Math.sin(ct * 0.9) * 0.012,
+            torsoX: cheatTorsoX,
+            rightShoulderX: 0.36,
+            rightElbowX: 0.72 + Math.sin(ct * 1.5) * 0.035,
+            rightElbowZ: 0,
+            leftElbowX: leftElbowBase - 0.06,
+            handY: -0.305,
+          };
+        } else if (active.kind === 'note') {
+          // 왼손으로 메모지를 꺼내 내려다본다.
+          target = {
+            ...base,
+            headX: headBase - 0.26 + Math.sin(ct * 1.1) * 0.02,
+            headY: 0.14 + Math.sin(ct * 0.7) * 0.02,
+            headZ: 0.02 + Math.sin(ct * 0.9) * 0.01,
+            torsoX: cheatTorsoX,
+            leftShoulderX: 0.92,
+            leftElbowX: 0.82 + Math.sin(ct * 1.2) * 0.03,
+            leftElbowZ: 0,
+            rightElbowX: rightElbowBase + 0.02 + Math.sin(ct * 2.4) * 0.015,
+            handY: -0.305,
+          };
+        } else {
+          // 옆 학생의 시험지를 훔쳐본다.
+          const side = active.side;
+          target = {
+            ...base,
+            headX: headBase - 0.09 + Math.sin(ct * 2.1) * 0.018,
+            headY: -side * 0.52 + Math.sin(ct * 1.4) * 0.035,
+            headZ: -side * 0.05,
+            torsoX: -lean + 0.02,
+            torsoY: -side * 0.16,
+            torsoZ: -side * 0.02,
+            rightElbowX: rightElbowBase + 0.05,
+            leftElbowX: leftElbowBase - 0.02,
+          };
+        }
+      }
+
+      const m = cheatBlend;
+      const mix = (from: number, to: number) => from + (to - from) * m;
+
+      head.rotation.x = mix(base.headX, target.headX);
+      head.rotation.y = mix(base.headY, target.headY);
+      head.rotation.z = mix(base.headZ, target.headZ);
+      torso.rotation.x = mix(base.torsoX, target.torsoX);
+      torso.rotation.y = mix(base.torsoY, target.torsoY);
+      torso.rotation.z = mix(base.torsoZ, target.torsoZ);
+
+      rightArm.shoulder.rotation.x = mix(base.rightShoulderX, target.rightShoulderX);
+      rightArm.shoulder.rotation.z = mix(base.rightShoulderZ, target.rightShoulderZ);
+      rightArm.elbow.rotation.x = mix(base.rightElbowX, target.rightElbowX);
+      rightArm.elbow.rotation.z = mix(base.rightElbowZ, target.rightElbowZ);
+
+      leftArm.shoulder.rotation.x = mix(base.leftShoulderX, target.leftShoulderX);
+      leftArm.shoulder.rotation.z = mix(base.leftShoulderZ, target.leftShoulderZ);
+      leftArm.elbow.rotation.x = mix(base.leftElbowX, target.leftElbowX);
+      leftArm.elbow.rotation.z = mix(base.leftElbowZ, target.leftElbowZ);
+
+      rightArm.hand.position.y = mix(base.handY, target.handY);
+
+      const kind = lastCheatPose?.kind ?? null;
+      phone.visible = kind === 'phone' && cheatBlend > 0.12;
+      cheatSheet.visible = kind === 'note' && cheatBlend > 0.12;
+
+      // 소품은 블렌딩에 맞춰 작게 나타났다가 커지도록 해 갑작스러운 등장을 막는다.
+      const propScale = Math.min(1, Math.max(0.001, (cheatBlend - 0.1) / 0.5));
+      phone.scale.setScalar(propScale);
+      cheatSheet.scale.setScalar(propScale);
     },
   };
 }

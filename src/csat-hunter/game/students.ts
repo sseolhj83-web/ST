@@ -10,6 +10,7 @@ import {
   type StudentNpc,
   type StudentProfile,
 } from './studentNpc';
+import { CheatBehavior, type CheatStatus } from './cheating';
 
 /** 12개 책상 중 비워 둘 자리 (0부터 시작, 왼쪽 위 → 오른쪽 아래 순서). */
 export const EMPTY_DESKS = [4, 11];
@@ -21,12 +22,22 @@ export interface PlacedStudent {
   col: number;
   seatX: number;
   seatZ: number;
+  /** 이 학생의 부정행위 상태 머신. null이면 부정행위를 하지 않는다. */
+  behavior: CheatBehavior | null;
+}
+
+export interface StudentCheatSnapshot {
+  studentId: string;
+  deskIndex: number;
+  status: CheatStatus | null;
 }
 
 export interface StudentSystem {
   group: THREE.Group;
   students: PlacedStudent[];
   update(dt: number): void;
+  /** 학생별 부정행위 상태 스냅샷. 이후 적발/추적 시스템에서 사용한다. */
+  getCheatStatuses(): StudentCheatSnapshot[];
 }
 
 const PROFILES: StudentProfile[] = [
@@ -49,6 +60,7 @@ const PROFILES: StudentProfile[] = [
     writeSpeed: 1.05,
     writeIntensity: 0.9,
     phase: 0.4,
+    cheat: null,
   },
   {
     id: 'S02',
@@ -69,6 +81,12 @@ const PROFILES: StudentProfile[] = [
     writeSpeed: 0.92,
     writeIntensity: 1.0,
     phase: 1.9,
+    cheat: {
+      kind: 'phone',
+      firstDelay: [4, 9],
+      duration: [4, 7],
+      cooldown: [10, 20],
+    },
   },
   {
     id: 'S03',
@@ -89,6 +107,13 @@ const PROFILES: StudentProfile[] = [
     writeSpeed: 1.15,
     writeIntensity: 0.7,
     phase: 3.1,
+    cheat: {
+      kind: 'peek',
+      side: -1,
+      firstDelay: [7, 13],
+      duration: [3.5, 6],
+      cooldown: [9, 18],
+    },
   },
   {
     id: 'S04',
@@ -109,6 +134,7 @@ const PROFILES: StudentProfile[] = [
     writeSpeed: 1.0,
     writeIntensity: 1.1,
     phase: 4.0,
+    cheat: null,
   },
   {
     id: 'S05',
@@ -129,6 +155,12 @@ const PROFILES: StudentProfile[] = [
     writeSpeed: 0.85,
     writeIntensity: 0.8,
     phase: 5.2,
+    cheat: {
+      kind: 'note',
+      firstDelay: [5, 11],
+      duration: [4, 7.5],
+      cooldown: [11, 22],
+    },
   },
   {
     id: 'S06',
@@ -149,6 +181,7 @@ const PROFILES: StudentProfile[] = [
     writeSpeed: 1.2,
     writeIntensity: 0.95,
     phase: 0.9,
+    cheat: null,
   },
   {
     id: 'S07',
@@ -169,6 +202,12 @@ const PROFILES: StudentProfile[] = [
     writeSpeed: 0.95,
     writeIntensity: 1.15,
     phase: 2.4,
+    cheat: {
+      kind: 'phone',
+      firstDelay: [8, 15],
+      duration: [3.5, 6.5],
+      cooldown: [10, 21],
+    },
   },
   {
     id: 'S08',
@@ -189,6 +228,13 @@ const PROFILES: StudentProfile[] = [
     writeSpeed: 1.08,
     writeIntensity: 0.75,
     phase: 3.6,
+    cheat: {
+      kind: 'peek',
+      side: 1,
+      firstDelay: [3, 8],
+      duration: [3, 6],
+      cooldown: [8, 17],
+    },
   },
   {
     id: 'S09',
@@ -209,6 +255,7 @@ const PROFILES: StudentProfile[] = [
     writeSpeed: 0.88,
     writeIntensity: 0.85,
     phase: 4.8,
+    cheat: null,
   },
   {
     id: 'S10',
@@ -229,6 +276,12 @@ const PROFILES: StudentProfile[] = [
     writeSpeed: 1.25,
     writeIntensity: 0.6,
     phase: 5.9,
+    cheat: {
+      kind: 'note',
+      firstDelay: [9, 16],
+      duration: [4, 7],
+      cooldown: [12, 23],
+    },
   },
 ];
 
@@ -259,7 +312,9 @@ export function createStudentSystem(): StudentSystem {
       npc.group.rotation.y = 0; // 칠판(-Z)을 바라보는 방향
       group.add(npc.group);
 
-      students.push({ npc, deskIndex, row, col, seatX, seatZ });
+      const behavior = profile.cheat ? new CheatBehavior(profile.cheat) : null;
+
+      students.push({ npc, deskIndex, row, col, seatX, seatZ, behavior });
     });
   });
 
@@ -267,7 +322,18 @@ export function createStudentSystem(): StudentSystem {
     group,
     students,
     update(dt: number) {
-      for (const student of students) student.npc.update(dt);
+      for (const student of students) {
+        const pose = student.behavior ? student.behavior.update(dt) : null;
+        student.npc.setCheatPose(pose);
+        student.npc.update(dt);
+      }
+    },
+    getCheatStatuses() {
+      return students.map((student) => ({
+        studentId: student.npc.profile.id,
+        deskIndex: student.deskIndex,
+        status: student.behavior ? student.behavior.getStatus() : null,
+      }));
     },
   };
 }
