@@ -93,11 +93,11 @@ export interface StageSection {
 }
 
 export const STAGE_SECTIONS: StageSection[] = [
-  { from: 0, to: 420, name: '시작 구역', skyTop: '#171336', skyBottom: '#5b356d', accent: '#38bdf8' },
-  { from: 420, to: 1480, name: '무너진 도심 구역', skyTop: '#151734', skyBottom: '#4d355e', accent: '#a78bfa' },
-  { from: 1480, to: 2700, name: '일반 적 전투 구역', skyTop: '#1b1233', skyBottom: '#592c5e', accent: '#f472b6' },
-  { from: 2700, to: 3050, name: '중간 보스 구역', skyTop: '#25102e', skyBottom: '#6b2445', accent: '#fb7185' },
-  { from: 3050, to: WORLD_WIDTH, name: '최종 보스 구역', skyTop: '#1b0a20', skyBottom: '#4b142f', accent: '#fbbf24' },
+  { from: 0, to: 420, name: '시작 구역', skyTop: '#4f92b7', skyBottom: '#c08a5e', accent: '#38bdf8' },
+  { from: 420, to: 1480, name: '무너진 도심 구역', skyTop: '#4d87a4', skyBottom: '#c59368', accent: '#a78bfa' },
+  { from: 1480, to: 2700, name: '일반 적 전투 구역', skyTop: '#476f89', skyBottom: '#b57e58', accent: '#f472b6' },
+  { from: 2700, to: 3050, name: '중간 보스 구역', skyTop: '#61536f', skyBottom: '#a96b54', accent: '#fb7185' },
+  { from: 3050, to: WORLD_WIDTH, name: '최종 보스 구역', skyTop: '#4a3351', skyBottom: '#874d43', accent: '#fbbf24' },
 ];
 
 export function sectionAt(x: number): StageSection {

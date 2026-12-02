@@ -21,6 +21,58 @@ import {
   type StageSection,
 } from '../game/stage';
 
+const BACKDROP_URL = new URL('../assets/postapocalyptic-bg.webp', import.meta.url).href;
+const BACKDROP_PARALLAX = 0.24;
+
+let backdropImage: HTMLImageElement | null = null;
+
+function getBackdropImage() {
+  if (!backdropImage) {
+    backdropImage = new Image();
+    backdropImage.src = BACKDROP_URL;
+  }
+  return backdropImage;
+}
+
+/** 첨부된 픽셀아트 배경을 정수 배율로 타일링해 가로로 자연스럽게 이어 붙인다. */
+function drawBackdrop(ctx: CanvasRenderingContext2D, cameraX: number) {
+  const image = getBackdropImage();
+  if (!image.naturalWidth || image.naturalHeight < 2) return false;
+
+  // 이미지 마지막 줄은 흰 여백이라 제외하고 타일한다.
+  const sourceW = image.naturalWidth;
+  const sourceH = image.naturalHeight - 1;
+  const scale = Math.max(
+    1,
+    Math.ceil(VIEW_HEIGHT / sourceH),
+    Math.ceil(VIEW_WIDTH / sourceW),
+  );
+  const tileW = sourceW * scale;
+  const tileH = sourceH * scale;
+  const y = (VIEW_HEIGHT - tileH) / 2;
+  const offset = cameraX * BACKDROP_PARALLAX;
+  const first = Math.floor(offset / tileW) - 1;
+  const last = Math.ceil((offset + VIEW_WIDTH) / tileW) + 1;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  for (let i = first; i <= last; i += 1) {
+    ctx.drawImage(
+      image,
+      0,
+      0,
+      sourceW,
+      sourceH,
+      Math.round(i * tileW - offset),
+      y,
+      tileW,
+      tileH,
+    );
+  }
+  ctx.restore();
+  return true;
+}
+
 const CAMERA_SMOOTH = 7;
 const CAMERA_DEAD_ZONE = 0.35;
 const CAMERA_MAX_SPEED = 1100;
@@ -615,19 +667,6 @@ function update(state: GameState, input: Input, dt: number, assets: Assets) {
   if (finalBoss && !finalBoss.alive) state.status = 'CLEAR';
 }
 
-function drawCloud(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(scale, scale);
-  ctx.fillStyle = 'rgba(255,255,255,0.13)';
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 46, 18, 0, 0, Math.PI * 2);
-  ctx.ellipse(-28, 6, 30, 13, 0, 0, Math.PI * 2);
-  ctx.ellipse(30, 5, 34, 14, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
 function lerpHex(a: string, b: string, t: number) {
   const from = parseInt(a.slice(1), 16);
   const to = parseInt(b.slice(1), 16);
@@ -676,85 +715,66 @@ function drawParallax(
   }
 }
 
-function drawCloudTile(ctx: CanvasRenderingContext2D, x: number, pattern: number) {
-  drawCloud(
-    ctx,
-    x + 52 + hash01(pattern + 7) * 34,
-    62 + (pattern % 3) * 44,
-    0.65 + hash01(pattern + 2) * 0.4,
-  );
+/** 이미지 위에 얹는 얇은 먼지 띠. 하늘의 단조로움을 깨되 원본 색을 해치지 않는다. */
+function drawDustTile(ctx: CanvasRenderingContext2D, x: number, pattern: number) {
+  const y = 120 + hash01(pattern + 3) * 90;
   ctx.save();
-  ctx.globalAlpha = 0.6;
-  drawCloud(ctx, x + 200, 96 + ((pattern + 1) % 3) * 38, 0.5);
+  ctx.fillStyle = 'rgba(247,197,125,0.07)';
+  ctx.fillRect(x + 12, y, 72, 4);
+  ctx.fillRect(x + 104, y + 20, 118, 3);
+  ctx.fillRect(x + 244, y - 10, 52, 4);
   ctx.restore();
 }
 
-function drawFarSkylineTile(ctx: CanvasRenderingContext2D, x: number, pattern: number) {
-  const h1 = 78 + hash01(pattern * 3 + 1) * 66;
-  const h2 = 58 + hash01(pattern * 3 + 2) * 84;
-  ctx.save();
-  ctx.fillStyle = 'rgba(24,22,52,0.9)';
-  ctx.fillRect(x + 8, 340 - h1, 96, h1 + 200);
-  ctx.fillRect(x + 118, 340 - h2, 88, h2 + 200);
-  ctx.fillStyle = 'rgba(148,163,184,0.12)';
-  for (let r = 0; r < 5; r += 1) {
-    for (let c = 0; c < 3; c += 1) {
-      if (hash01(pattern * 19 + r * 5 + c) > 0.58) {
-        ctx.fillRect(x + 20 + c * 27, 340 - h1 + 14 + r * 24, 9, 9);
-      }
-    }
-  }
-  ctx.restore();
-}
+/** 첨부 이미지와 같은 팔레트로 그린, 이어지는 폐허 실루엣. */
+function drawRuinTile(ctx: CanvasRenderingContext2D, x: number, pattern: number) {
+  const base = GROUND_Y - 34;
+  const h = 110 + hash01(pattern * 5 + 11) * 70;
+  const top = base - h;
 
-function drawMidBuildingTile(ctx: CanvasRenderingContext2D, x: number, pattern: number) {
-  const h = 108 + hash01(pattern * 5 + 11) * 84;
-  const top = 404 - h;
   ctx.save();
-  ctx.fillStyle = '#2d2444';
-  ctx.beginPath();
-  ctx.moveTo(x + 26, 404);
-  ctx.lineTo(x + 26, top + 16);
-  ctx.lineTo(x + 66, top);
-  ctx.lineTo(x + 112, top + 12);
-  ctx.lineTo(x + 148, top + 30);
-  ctx.lineTo(x + 148, 404);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(251,113,133,0.45)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(x + 66, top);
-  ctx.lineTo(x + 70, top - 22);
-  ctx.moveTo(x + 112, top + 12);
-  ctx.lineTo(x + 116, top - 14);
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(251,191,36,0.3)';
-  for (let r = 0; r < 3; r += 1) {
+  ctx.fillStyle = 'rgba(99,92,92,0.62)';
+  ctx.fillRect(x + 4, base - (56 + hash01(pattern * 3 + 1) * 44), 54, 100);
+  ctx.fillRect(x + 70, base - (44 + hash01(pattern * 3 + 2) * 38), 48, 82);
+
+  ctx.fillStyle = '#8b6249';
+  ctx.fillRect(x + 20, top + 22, 96, h - 22);
+  ctx.fillRect(x + 116, top + 42, 58, h - 42);
+  ctx.fillRect(x + 32, top + 10, 42, 14);
+
+  ctx.fillStyle = '#635c5c';
+  ctx.fillRect(x + 20, top + 22, 96, 8);
+  ctx.fillRect(x + 116, top + 42, 58, 8);
+
+  ctx.fillStyle = '#4b4646';
+  ctx.fillRect(x + 50, top - 18, 4, 30);
+  ctx.fillRect(x + 84, top - 8, 4, 20);
+  ctx.fillRect(x + 136, top + 20, 4, 26);
+
+  ctx.fillStyle = 'rgba(236,188,118,0.45)';
+  for (let r = 0; r < 4; r += 1) {
     for (let c = 0; c < 2; c += 1) {
       if (hash01(pattern * 13 + r * 3 + c) > 0.42) {
-        ctx.fillRect(x + 42 + c * 46, top + 26 + r * 30, 15, 12);
+        ctx.fillRect(x + 36 + c * 46, top + 42 + r * 28, 14, 11);
       }
     }
   }
-  const tx = x + 214;
-  ctx.strokeStyle = '#241c38';
-  ctx.lineWidth = 6;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(tx, 404);
-  ctx.lineTo(tx - 5, 340);
-  ctx.moveTo(tx - 4, 364);
-  ctx.lineTo(tx - 30, 340);
-  ctx.moveTo(tx - 2, 354);
-  ctx.lineTo(tx + 24, 328);
-  ctx.stroke();
+
+  // 타일 경계를 가리지 않도록 잔해 띠는 타일 전체 폭으로 continuous하게 채운다.
+  ctx.fillStyle = '#635c5c';
+  ctx.fillRect(x, base, 280, 64);
+  ctx.fillStyle = '#4b4646';
+  for (let i = 0; i < 4; i += 1) {
+    const cx = x + 18 + i * 68 + hash01(pattern * 7 + i) * 14;
+    const size = 8 + hash01(pattern * 11 + i) * 10;
+    ctx.fillRect(cx, base + 8 + (i % 2) * 12, size, size * 0.6);
+  }
   ctx.restore();
 }
 
 function drawNearTile(ctx: CanvasRenderingContext2D, x: number, pattern: number) {
   ctx.save();
-  ctx.fillStyle = '#3b3552';
+  ctx.fillStyle = '#635c5c';
   for (let i = 0; i < 3; i += 1) {
     const cx = x + 28 + i * 66 + hash01(pattern * 7 + i) * 12;
     const size = 12 + hash01(pattern * 11 + i) * 10;
@@ -768,14 +788,14 @@ function drawNearTile(ctx: CanvasRenderingContext2D, x: number, pattern: number)
   }
   if (hash01(pattern * 3 + 5) > 0.4) {
     const lx = x + 170;
-    ctx.strokeStyle = '#231d38';
+    ctx.strokeStyle = '#3b3636';
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.moveTo(lx, GROUND_Y + 66);
     ctx.lineTo(lx - 6, GROUND_Y + 10);
     ctx.lineTo(lx + 18, GROUND_Y + 4);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(251,191,36,0.5)';
+    ctx.fillStyle = 'rgba(247,197,125,0.7)';
     ctx.beginPath();
     ctx.arc(lx + 20, GROUND_Y + 5, 4, 0, Math.PI * 2);
     ctx.fill();
@@ -1158,31 +1178,29 @@ function render(
 ) {
   ctx.clearRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 
+  // 첨부한 포스트아포칼립스 픽셀아트를 기본 배경으로 깔고 가로로 이어 붙인다.
+  const backdropDrawn = drawBackdrop(ctx, state.cameraX);
   const skyColors = skyAt(state.cameraX);
   const sky = ctx.createLinearGradient(0, 0, 0, VIEW_HEIGHT);
   sky.addColorStop(0, skyColors.skyTop);
   sky.addColorStop(0.6, skyColors.skyBottom);
-  sky.addColorStop(1, '#120a22');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+  sky.addColorStop(1, '#3b3438');
+  if (backdropDrawn) {
+    // 구 zone 색을 얇게 덧칠해 진행에 따라 톤이 서서히 변하게 한다.
+    ctx.save();
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+    ctx.restore();
+  } else {
+    // 이미지 로딩 전에도 배경이 비지 않도록 같은 팔레트의 그라데이션을 유지한다.
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+  }
 
-  // 먼 레이어: 퇴색한 태양, 구름, 먼 스카이라인
-  const sunX = 800 - state.cameraX * 0.02;
-  ctx.fillStyle = 'rgba(253,224,71,0.18)';
-  ctx.beginPath();
-  ctx.arc(sunX, 110, 58, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(253,224,71,0.3)';
-  ctx.beginPath();
-  ctx.arc(sunX, 110, 34, 0, Math.PI * 2);
-  ctx.fill();
-  drawParallax(ctx, state.cameraX, 0.06, 320, 4, drawCloudTile);
-  drawParallax(ctx, state.cameraX, 0.12, 240, 5, drawFarSkylineTile);
-
-  // 중간 레이어: 무너진 건물과 구조물, 고사목
-  drawParallax(ctx, state.cameraX, 0.32, 300, 4, drawMidBuildingTile);
-
-  // 가까운 레이어: 바닥 주변 잔해와 가로등
+  // 이미지 위에 얹는 얇은 먼지 띠와 같은 팔레트의 폐허 실루엣으로 배경을 이어간다.
+  drawParallax(ctx, state.cameraX, 0.08, 360, 4, drawDustTile);
+  drawParallax(ctx, state.cameraX, 0.38, 280, 5, drawRuinTile);
   drawParallax(ctx, state.cameraX, 0.68, 220, 4, drawNearTile);
 
   // 피격 흔들림은 카메라 상태와 분리해 부드러운 사인파로 처리한다.
@@ -1222,7 +1240,7 @@ function render(
     VIEW_WIDTH * 0.72,
   );
   vignette.addColorStop(0, 'rgba(0,0,0,0)');
-  vignette.addColorStop(1, 'rgba(8,3,20,0.45)');
+  vignette.addColorStop(1, 'rgba(28,18,20,0.42)');
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 }
