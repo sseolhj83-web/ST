@@ -19,6 +19,13 @@ export const ROOM_BOUNDS = {
   maxZ: 4.6,
 };
 
+/** 학생 책상 배치. 학생 NPC도 같은 좌표를 사용하므로 교실과 항상 일치한다. */
+export const DESK_XS = [-4.2, -1.4, 1.4, 4.2];
+export const DESK_ZS = [-1.7, 0.9, 3.5];
+/** 책상 중심에서 의자 중심까지의 거리 (뒤쪽) */
+export const CHAIR_OFFSET_Z = 0.86;
+export const DESKS_PER_ROW = DESK_XS.length;
+
 const ROOM_WIDTH = 14;
 const ROOM_DEPTH = 10;
 const ROOM_HEIGHT = 3.4;
@@ -389,14 +396,11 @@ export function createClassroom(): Classroom {
   }
 
   // 학생 책상 12개 + 의자
-  const deskXs = [-4.2, -1.4, 1.4, 4.2];
-  const deskZs = [-1.7, 0.9, 3.5];
-
-  for (let row = 0; row < deskZs.length; row += 1) {
-    for (let col = 0; col < deskXs.length; col += 1) {
-      const x = deskXs[col];
-      const z = deskZs[row];
-      const number = row * 4 + col + 1;
+  for (let row = 0; row < DESK_ZS.length; row += 1) {
+    for (let col = 0; col < DESK_XS.length; col += 1) {
+      const x = DESK_XS[col];
+      const z = DESK_ZS[row];
+      const number = row * DESKS_PER_ROW + col + 1;
 
       const desk = new THREE.Group();
       desk.position.set(x, 0, z);
@@ -432,7 +436,7 @@ export function createClassroom(): Classroom {
 
       // 의자
       const chair = new THREE.Group();
-      chair.position.set(0, 0, 0.86);
+      chair.position.set(0, 0, CHAIR_OFFSET_Z);
       chair.add(box(0.48, 0.07, 0.44, chairMaterial, 0, 0.46, 0));
       chair.add(box(0.48, 0.5, 0.07, chairMaterial, 0, 0.72, 0.24));
       for (const lx of [-0.18, 0.18]) {

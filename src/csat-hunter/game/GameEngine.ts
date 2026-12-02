@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createClassroom, ROOM_BOUNDS, type CollisionBox } from './classroom';
 import { createStudentModel } from './playerModel';
+import { createStudentSystem } from './students';
 
 export type CameraMode = 'FIRST' | 'THIRD';
 
@@ -32,6 +33,7 @@ export class CsatHunterEngine {
   private readonly camera = new THREE.PerspectiveCamera(62, 1, 0.05, 100);
   private readonly clock = new THREE.Clock();
   private readonly playerModel = createStudentModel();
+  private readonly students = createStudentSystem();
   private readonly colliders: CollisionBox[];
   private readonly position = new THREE.Vector3(0, 0, 0.6);
   private readonly velocity = new THREE.Vector3();
@@ -88,6 +90,9 @@ export class CsatHunterEngine {
     const classroom = createClassroom();
     this.colliders = classroom.colliders;
     this.scene.add(classroom.group);
+
+    this.scene.add(this.students.group);
+
     this.playerModel.group.visible = false;
     this.scene.add(this.playerModel.group);
 
@@ -157,6 +162,7 @@ export class CsatHunterEngine {
   private update(dt: number) {
     this.updateMovement(dt);
     this.updatePlayerVisual(dt);
+    this.students.update(dt);
     this.updateCamera(dt);
   }
 
