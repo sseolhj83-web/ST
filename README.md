@@ -26,7 +26,9 @@
   훔쳐보기 중 하나의 부정행위를 자연스럽게 수행한 뒤 다시 응시 자세로 돌아갑니다.
   NPC 배치와 애니메이션은 `src/csat-hunter/game/students.ts`와 `studentNpc.ts`,
   부정행위 상태 머신은 `cheating.ts`에 분리되어 있어 이후 학생별 적발·추적
-  시스템을 추가하기 쉽습니다.
+  시스템을 추가하기 쉽습니다. 창문 3개는
+  `src/csat-hunter/assets/apartment-window-view.jpg` 사진을 하나의 이어진
+  파노라마로 매핑해 교실 밖 아파트 풍경을 보여 줍니다.
 
 세 게임은 `src/backrooms/`, `src/herofactory/`, `src/csat-hunter/`에 각각 자립완결 구조로
 들어 있고, `src/hub/GameHub.tsx`가 어느 게임을 띄울지 라우팅합니다. 서로 import하지 않습니다.

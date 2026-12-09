@@ -199,37 +199,74 @@ function buildClockTexture() {
   });
 }
 
-function buildWindowTexture() {
-  return canvasTexture(512, 320, (ctx) => {
-    const sky = ctx.createLinearGradient(0, 0, 0, 320);
-    sky.addColorStop(0, '#87b9d6');
-    sky.addColorStop(0.58, '#cfe2e5');
-    sky.addColorStop(1, '#f4e4c8');
+/** 창문 3개의 월드 Z 위치. addWindow와 파노라마 매핑이 같은 값을 사용한다. */
+const WINDOW_CENTERS_Z = [-3, 0, 3];
+/** 창문 평면 하나의 크기 (addWindow의 plane과 동일). */
+const WINDOW_PLANE_WIDTH = 2.45;
+const WINDOW_PLANE_HEIGHT = 1.48;
+/** 창문 3개가 이어서 보여 주는 외부 파노라마의 전체 폭. */
+const WINDOW_PANORAMA_SPAN = 8.45;
+/** 사진 위쪽에서부터 잘라 보여 줄 구간의 시작 비율 (0 = 사진 맨 위). */
+const WINDOW_PHOTO_TOP = 0.32;
+/** 창문 밖 배경으로 사용하는 아파트 파노라마 사진. */
+const WINDOW_PHOTO_URL = new URL(
+  '../assets/apartment-window-view.jpg',
+  import.meta.url,
+).href;
+
+/**
+ * 아파트 사진을 창문 하나에 매핑한다.
+ * 세 창문이 하나의 이어진 외부 공간으로 보이도록 월드 Z 위치에 따라
+ * 사진의 가로 구간을 나누고, 사진 비율이 유지되는 세로 구간만 잘라 쓴다.
+ */
+function configureWindowTexture(texture: THREE.Texture, z: number, aspect: number) {
+  const repeatX = WINDOW_PLANE_WIDTH / WINDOW_PANORAMA_SPAN;
+  // 사진 전체 폭을 파노라마 폭에 맞출 때의 사진 높이(월드 단위)
+  const photoWorldHeight = WINDOW_PANORAMA_SPAN / aspect;
+  const repeatY = WINDOW_PLANE_HEIGHT / photoWorldHeight;
+
+  // 플레인 로컬 +X는 월드 -Z를 향하므로, 월드 +Z에서 -Z로 갈수록
+  // 사진의 왼쪽에서 오른쪽으로 읽히도록 오프셋을 잡는다.
+  const offsetX =
+    (WINDOW_PANORAMA_SPAN / 2 - z - WINDOW_PLANE_WIDTH / 2) / WINDOW_PANORAMA_SPAN;
+  const offsetY = 1 - WINDOW_PHOTO_TOP - repeatY;
+
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.offset.set(offsetX, offsetY);
+}
+
+function buildWindowTexture(z: number) {
+  // 사진이 준비되기 전 아주 잠깐 보이는 하늘색 바탕.
+  const canvas = document.createElement('canvas');
+  canvas.width = 4;
+  canvas.height = 4;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const sky = ctx.createLinearGradient(0, 0, 0, 4);
+    sky.addColorStop(0, '#b8d4e4');
+    sky.addColorStop(1, '#e6edf1');
     ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, 512, 320);
+    ctx.fillRect(0, 0, 4, 4);
+  }
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-    ctx.beginPath();
-    ctx.ellipse(105, 78, 68, 20, 0, 0, Math.PI * 2);
-    ctx.ellipse(160, 69, 48, 16, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(390, 112, 76, 18, 0, 0, Math.PI * 2);
-    ctx.ellipse(340, 102, 42, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
+  const texture = new THREE.Texture<HTMLCanvasElement | HTMLImageElement>(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  configureWindowTexture(texture, z, canvas.width / canvas.height);
+  texture.needsUpdate = true;
 
-    ctx.fillStyle = 'rgba(126, 133, 129, 0.48)';
-    ctx.fillRect(0, 238, 512, 82);
-    ctx.fillStyle = 'rgba(111, 119, 116, 0.62)';
-    for (let i = 0; i < 8; i += 1) {
-      const w = 42 + (i % 3) * 20;
-      ctx.fillRect(10 + i * 67, 196 + (i % 2) * 16, w, 124);
-    }
-    ctx.fillStyle = 'rgba(93, 112, 102, 0.34)';
-    for (let i = 0; i < 14; i += 1) {
-      ctx.fillRect(22 + i * 35, 226 + (i % 4) * 8, 12, 6);
-    }
-  });
+  // 실제 배경 사진은 비동기로 로드한 뒤 같은 텍스처에 교체한다.
+  const image = new Image();
+  image.onload = () => {
+    texture.image = image;
+    configureWindowTexture(texture, z, image.naturalWidth / image.naturalHeight);
+    texture.needsUpdate = true;
+  };
+  image.src = WINDOW_PHOTO_URL;
+
+  return texture;
 }
 
 function buildPosterTexture() {
@@ -261,11 +298,11 @@ function buildPosterTexture() {
 
 function addWindow(
   group: THREE.Group,
-  textures: { window: THREE.Texture },
+  windowTexture: THREE.Texture,
   frameMaterial: THREE.Material,
   z: number,
 ) {
-  const windowMaterial = new THREE.MeshBasicMaterial({ map: textures.window, toneMapped: false });
+  const windowMaterial = new THREE.MeshBasicMaterial({ map: windowTexture, toneMapped: false });
   group.add(plane(2.45, 1.48, windowMaterial, -6.885, 2.02, z, Math.PI / 2));
 
   group.add(box(0.09, 0.08, 2.68, frameMaterial, -6.79, 2.8, z));
@@ -284,7 +321,7 @@ export function createClassroom(): Classroom {
     wood: buildWoodTexture(),
     board: buildBlackboardTexture(),
     clock: buildClockTexture(),
-    window: buildWindowTexture(),
+    window: WINDOW_CENTERS_Z.map((z) => buildWindowTexture(z)),
     poster: buildPosterTexture(),
   };
 
@@ -344,10 +381,10 @@ export function createClassroom(): Classroom {
   group.add(box(ROOM_WIDTH, 0.1, 0.08, trimMaterial, 0, 3.34, -4.87, false));
   group.add(box(ROOM_WIDTH, 0.1, 0.08, trimMaterial, 0, 3.34, 4.87, false));
 
-  // 창문 3개
-  addWindow(group, textures, frameMaterial, -3);
-  addWindow(group, textures, frameMaterial, 0);
-  addWindow(group, textures, frameMaterial, 3);
+  // 창문 3개: 같은 아파트 파노라마 사진을 하나의 외부 공간처럼 이어서 보여 준다.
+  WINDOW_CENTERS_Z.forEach((z, index) => {
+    addWindow(group, textures.window[index], frameMaterial, z);
+  });
 
   // 칠판
   group.add(box(6.9, 2.0, 0.12, boardFrameMaterial, 0, 1.78, -4.86));
