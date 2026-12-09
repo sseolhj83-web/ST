@@ -2,14 +2,13 @@ import { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowLeft } from 'lucide-react';
 import { StartScreen } from './components/StartScreen';
-import { RoleSelect } from './components/RoleSelect';
 import { NameInput } from './components/NameInput';
 import { DrawingCustomizer } from './components/DrawingCustomizer';
 import { DrawingPreview } from './components/DrawingPreview';
 import { StageGame } from './components/StageGame';
-import { HeroCharacter, Role } from './game/types';
+import { HeroCharacter } from './game/types';
 
-type Step = 'START' | 'ROLE' | 'NAME' | 'CUSTOMIZE' | 'COMPLETE' | 'SKILL' | 'STAGE';
+type Step = 'START' | 'NAME' | 'CUSTOMIZE' | 'COMPLETE' | 'SKILL' | 'STAGE';
 
 interface HeroFactoryRootProps {
   onExit: () => void;
@@ -22,11 +21,6 @@ export function HeroFactoryRoot({ onExit }: HeroFactoryRootProps) {
     role: 'HERO',
     drawing: [],
   });
-
-  const handleRoleSelect = (role: Role) => {
-    setCharacter(prev => ({ ...prev, role }));
-    setStep('NAME');
-  };
 
   const handleNameSubmit = (name: string) => {
     setCharacter(prev => ({ ...prev, name }));
@@ -46,8 +40,7 @@ export function HeroFactoryRoot({ onExit }: HeroFactoryRootProps) {
   };
 
   const goBack = () => {
-    if (step === 'ROLE') setStep('START');
-    else if (step === 'NAME') setStep('ROLE');
+    if (step === 'NAME') setStep('START');
     else if (step === 'CUSTOMIZE') setStep('NAME');
     else if (step === 'SKILL') setStep('COMPLETE');
     else if (step === 'STAGE') setStep('COMPLETE');
@@ -71,19 +64,7 @@ export function HeroFactoryRoot({ onExit }: HeroFactoryRootProps) {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
           >
-            <StartScreen onStart={() => setStep('ROLE')} />
-          </motion.div>
-        )}
-
-        {step === 'ROLE' && (
-          <motion.div
-            key="role"
-            initial={{ opacity: 0, x: 100 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -100 }}
-            transition={{ duration: 0.4 }}
-          >
-            <RoleSelect onSelect={handleRoleSelect} onBack={goBack} />
+            <StartScreen onStart={() => setStep('NAME')} />
           </motion.div>
         )}
 
