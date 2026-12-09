@@ -3,6 +3,12 @@ import { RotateCcw, Sparkles, Swords, UserRound } from 'lucide-react';
 import { HeroCharacter } from '../game/types';
 import { rasterizeDrawing } from '../game/drawing';
 import {
+  SKILL_PATTERN_LABEL,
+  analyzeMotion,
+  type MotionProfile,
+  type SkillPattern,
+} from '../game/motionAI';
+import {
   CAMERA_ARENAS,
   ENEMY_SPAWNS,
   ENEMY_STATS,
@@ -119,6 +125,17 @@ interface Projectile {
   fromPlayer: boolean;
   skill: boolean;
   angle: number;
+  /** 발사 후 경과 시간. MOTION AI 궤적 계산에 쓴다. */
+  t: number;
+  /** MOTION AI가 고른 비행 패턴. 없으면 기존 직선 탄환. */
+  behavior?: SkillPattern;
+  originY: number;
+  speed: number;
+  spinRate: number;
+  waveAmp: number;
+  waveFreq: number;
+  homing: number;
+  bounce: number;
 }
 
 interface Particle {
@@ -200,6 +217,8 @@ interface Assets {
   hero: HTMLCanvasElement | null;
   skill: HTMLCanvasElement | null;
   role: HeroCharacter['role'];
+  /** 그림에서 추론한 걸음새·기술 궤적 */
+  motion: MotionProfile;
 }
 
 const clamp = (v: number, min: number, max: number) =>
@@ -396,20 +415,43 @@ function killEnemy(state: GameState, enemy: Enemy) {
 function firePlayerShot(state: GameState, assets: Assets) {
   const p = state.player;
   const hasSkill = !!assets.skill;
-  const size = hasSkill ? 52 : 26;
-  state.projectiles.push({
-    x: p.x + p.w / 2 + p.facing * 26 - size / 2,
-    y: p.y + p.h * 0.42 - size / 2,
-    w: size,
-    h: size,
-    vx: p.facing * (hasSkill ? 540 : 480),
-    vy: 0,
-    life: 1.8,
-    damage: hasSkill ? SKILL_DAMAGE : BASIC_DAMAGE,
-    fromPlayer: true,
-    skill: hasSkill,
-    angle: 0,
-  });
+  const motion = assets.motion.skill;
+  const size = hasSkill ? motion.sizePx : 26;
+  const baseSpeed = (hasSkill ? 540 : 480) * motion.speedMul;
+  const count = hasSkill ? motion.count : 1;
+  const damage = hasSkill
+    ? Math.max(8, Math.round(SKILL_DAMAGE * (count > 1 ? 0.72 : 1)))
+    : BASIC_DAMAGE;
+  const originX = p.x + p.w / 2 + p.facing * 26 - size / 2;
+  const originY = p.y + p.h * 0.42 - size / 2;
+
+  for (let i = 0; i < count; i += 1) {
+    // 다중 분사는 부채꼴로 퍼지고, 단일 탄환은 정면으로 날아간다.
+    const fan = count > 1 ? (i - (count - 1) / 2) * 0.17 : 0;
+    const y = originY + (count > 1 ? (i - (count - 1) / 2) * 16 : 0);
+    state.projectiles.push({
+      x: originX,
+      y,
+      w: size,
+      h: size,
+      vx: Math.cos(fan) * baseSpeed * p.facing,
+      vy: Math.sin(fan) * baseSpeed,
+      life: hasSkill ? 2.2 : 1.8,
+      damage,
+      fromPlayer: true,
+      skill: hasSkill,
+      angle: 0,
+      t: 0,
+      behavior: motion.pattern,
+      originY: y,
+      speed: baseSpeed,
+      spinRate: hasSkill ? motion.spinRate : 9,
+      waveAmp: motion.waveAmp,
+      waveFreq: motion.waveFreq,
+      homing: motion.homing,
+      bounce: motion.bounce,
+    });
+  }
   burst(state, p.x + p.w / 2 + p.facing * 28, p.y + p.h * 0.42, '#67e8f9', 6, 110);
 }
 
@@ -436,7 +478,85 @@ function fireEnemyShot(state: GameState, enemy: Enemy) {
       fromPlayer: false,
       skill: false,
       angle,
+      t: 0,
+      originY: cy - 9,
+      speed: stats.shotSpeed,
+      spinRate: 9,
+      waveAmp: 0,
+      waveFreq: 0,
+      homing: 0,
+      bounce: 0,
     });
+  }
+}
+
+/**
+ * MOTION AI가 고른 패턴대로 탄환의 속도와 위치를 매 프레임 갱신한다.
+ * x축 이동은 호출부에서 공통 처리하므로 여기서는 vx/vy/y만 만진다.
+ */
+function applySkillMotion(state: GameState, shot: Projectile, dt: number) {
+  shot.t += dt;
+  if (!shot.fromPlayer || !shot.behavior) return;
+
+  switch (shot.behavior) {
+    case 'WAVE':
+      shot.vy = 0;
+      shot.y = shot.originY + Math.sin(shot.t * shot.waveFreq) * shot.waveAmp;
+      break;
+    case 'SPIRAL':
+      shot.vy = 0;
+      shot.y = shot.originY + Math.sin(shot.t * shot.waveFreq * 1.7) * shot.waveAmp * 0.75;
+      break;
+    case 'HOMING': {
+      let target: Enemy | null = null;
+      let best = Infinity;
+      for (const enemy of state.enemies) {
+        if (!enemy.alive) continue;
+        const distance = Math.abs(enemy.x + enemy.w / 2 - shot.x);
+        if (distance < best) {
+          best = distance;
+          target = enemy;
+        }
+      }
+      if (target) {
+        const dy = target.y + target.h * 0.45 - (shot.y + shot.h / 2);
+        const desiredVy = clamp(dy * 3.2, -shot.speed * 0.7, shot.speed * 0.7);
+        shot.vy += (desiredVy - shot.vy) * Math.min(1, dt * shot.homing);
+      }
+      break;
+    }
+    case 'BOUNCE':
+      shot.vy += 1000 * dt;
+      if (shot.y + shot.h > GROUND_Y && shot.vy > 0) {
+        shot.y = GROUND_Y - shot.h;
+        shot.vy = -shot.bounce;
+        burst(state, shot.x + shot.w / 2, GROUND_Y - 4, '#67e8f9', 5, 90);
+      }
+      if (shot.y < 70 && shot.vy < 0) {
+        shot.y = 70;
+        shot.vy = shot.bounce * 0.72;
+      }
+      break;
+    case 'BOOMERANG': {
+      const half = 0.62;
+      if (shot.t < half) {
+        shot.vx *= Math.max(0, 1 - dt * 0.7);
+        break;
+      }
+      const p = state.player;
+      const dx = p.x + p.w / 2 - (shot.x + shot.w / 2);
+      const dy = p.y + p.h / 2 - (shot.y + shot.h / 2);
+      const distance = Math.hypot(dx, dy) || 1;
+      const speed = 560;
+      shot.vx = (dx / distance) * speed;
+      shot.vy = (dy / distance) * speed;
+      if (distance < 48 && shot.t > half + 0.12) shot.life = 0;
+      break;
+    }
+    case 'SPREAD':
+    case 'STRAIGHT':
+    default:
+      break;
   }
 }
 
@@ -454,7 +574,9 @@ function update(state: GameState, input: Input, dt: number, assets: Assets) {
 
   const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
   if (dir !== 0) {
-    p.vx += (dir * MOVE_SPEED - p.vx) * Math.min(1, dt * 14);
+    p.vx +=
+      (dir * MOVE_SPEED * assets.motion.character.speedMul - p.vx) *
+      Math.min(1, dt * 14);
     p.facing = dir;
   } else {
     p.vx *= Math.max(0, 1 - dt * 12);
@@ -582,10 +704,11 @@ function update(state: GameState, input: Input, dt: number, assets: Assets) {
 
   for (let i = state.projectiles.length - 1; i >= 0; i--) {
     const shot = state.projectiles[i];
+    applySkillMotion(state, shot, dt);
     shot.x += shot.vx * dt;
     shot.y += shot.vy * dt;
     shot.life -= dt;
-    shot.angle += dt * 9;
+    shot.angle += dt * shot.spinRate;
 
     if (shot.fromPlayer) {
       for (const enemy of state.enemies) {
@@ -612,7 +735,8 @@ function update(state: GameState, input: Input, dt: number, assets: Assets) {
       shot.life <= 0 ||
       shot.x < -80 ||
       shot.x > WORLD_WIDTH + 80 ||
-      shot.y > VIEW_HEIGHT + 100
+      shot.y > VIEW_HEIGHT + 100 ||
+      shot.y < -140
     ) {
       state.projectiles.splice(i, 1);
     }
@@ -1047,22 +1171,61 @@ function drawDefaultHero(ctx: CanvasRenderingContext2D, color: string) {
 function drawPlayer(ctx: CanvasRenderingContext2D, state: GameState, assets: Assets) {
   const p = state.player;
   const color = assets.role === 'HERO' ? '#38bdf8' : '#fb7185';
+  const motion = assets.motion.character;
+  const blink = p.invuln > 0 && Math.floor(state.time * 18) % 2 === 0;
+
+  // 그림에서 추론한 걸음새: 이동 중에는 통통 튀고, 멈추면 천천히 숨쉬다.
+  const moving = Math.abs(p.vx) > 30;
+  const phase = state.time * motion.bobFreq;
+  const bob = moving
+    ? -Math.abs(Math.sin(phase)) * motion.bobAmp
+    : Math.sin(state.time * 2.1) * motion.idleAmp;
+  const sway = Math.sin(phase * 0.5) * motion.swayAmp * (moving ? 1 : 0.4);
+  const lean = motion.leanAmp * clamp(Math.abs(p.vx) / MOVE_SPEED, 0, 1);
+  // 점프 중에는 위로 늘어나고 내려올 때 납작해진다.
+  const stretchY = p.onGround
+    ? 1
+    : clamp(1 + motion.stretch * (p.vy < 0 ? 0.9 : -0.45), 0.82, 1.35);
+  const stretchX = 1 / stretchY;
+
   ctx.save();
   ctx.translate(p.x + p.w / 2, p.y + p.h);
-  ctx.scale(p.facing, 1);
-  if (p.invuln > 0 && Math.floor(state.time * 18) % 2 === 0) ctx.globalAlpha = 0.4;
 
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath();
   ctx.ellipse(0, 2, p.w * 0.6, 7, 0, 0, Math.PI * 2);
   ctx.fill();
 
+  ctx.translate(0, bob);
+  ctx.rotate(sway + lean);
+  ctx.scale(p.facing * stretchX, stretchY);
+  ctx.globalAlpha = blink ? 0.4 : 1;
+
+  // 획이 많을수록 이동 잔상이 생긴다.
+  if (motion.trail > 0 && moving) {
+    for (let i = 1; i <= 2; i += 1) {
+      const offset = -motion.trail * i * 2.2;
+      ctx.save();
+      ctx.globalAlpha = 0.16 / i;
+      ctx.translate(offset, 0);
+      if (assets.hero) {
+        ctx.drawImage(assets.hero, -40, -78, 80, 80);
+      } else {
+        ctx.save();
+        ctx.globalAlpha *= 0.6;
+        drawDefaultHero(ctx, color);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+  }
+
   ctx.fillStyle = color;
   ctx.globalAlpha *= 0.22;
   ctx.beginPath();
   ctx.ellipse(0, -34, 42, 46, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.globalAlpha = p.invuln > 0 && Math.floor(state.time * 18) % 2 === 0 ? 0.4 : 1;
+  ctx.globalAlpha = blink ? 0.4 : 1;
 
   if (assets.hero) {
     ctx.save();
@@ -1326,13 +1489,18 @@ export function StageGame({ character, onExit, onBackToCharacter }: StageGamePro
     () => rasterizeDrawing(character.skill ?? [], 256),
     [character.skill],
   );
+  const motion = useMemo(
+    () => analyzeMotion(character.drawing, character.skill ?? []),
+    [character.drawing, character.skill],
+  );
   const assets = useMemo<Assets>(
     () => ({
       hero: heroSprite,
       skill: skillSprite,
       role: character.role,
+      motion,
     }),
-    [heroSprite, skillSprite, character.role],
+    [heroSprite, skillSprite, character.role, motion],
   );
 
   useEffect(() => {
@@ -1373,6 +1541,8 @@ export function StageGame({ character, onExit, onBackToCharacter }: StageGamePro
     canvas.height = VIEW_HEIGHT;
 
     const state = createState();
+    state.notice = `MOTION AI 분석 완료 · ${assets.motion.element} 속성 · ${SKILL_PATTERN_LABEL[assets.motion.skill.pattern]} 기술`;
+    state.noticeTimer = 5;
     setHud(INITIAL_HUD);
     let raf = 0;
     let last = performance.now();
@@ -1470,6 +1640,30 @@ export function StageGame({ character, onExit, onBackToCharacter }: StageGamePro
             <p className="text-xs md:text-sm font-bold text-white truncate">{hud.objective}</p>
           </div>
         </div>
+
+        {!hud.bossName && (
+          <div className="absolute top-[92px] left-3 max-w-[250px] bg-slate-950/70 backdrop-blur rounded-xl px-3 py-2 border border-cyan-400/30 pointer-events-none">
+            <p className="flex items-center gap-1.5 text-[10px] font-black tracking-[0.18em] text-cyan-300">
+              <Sparkles className="w-3.5 h-3.5" />
+              MOTION AI
+            </p>
+            <p className="mt-1 text-[11px] font-bold leading-snug text-white">
+              {motion.summary}
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              <span className="rounded-full bg-cyan-500/15 border border-cyan-400/30 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                {motion.element}
+              </span>
+              <span className="rounded-full bg-fuchsia-500/15 border border-fuchsia-400/30 px-2 py-0.5 text-[10px] font-bold text-fuchsia-200">
+                {SKILL_PATTERN_LABEL[motion.skill.pattern]}
+              </span>
+              <span className="rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                {motion.character.trail > 0 ? '이동 잔상' : '기본 걸음'}
+              </span>
+            </div>
+            <p className="mt-1 text-[10px] leading-snug text-slate-300">{motion.tags[0]}</p>
+          </div>
+        )}
 
         {hud.bossName && (
           <div className="absolute top-24 left-1/2 -translate-x-1/2 w-[62%] max-w-[440px] bg-slate-950/80 backdrop-blur rounded-xl px-4 py-2 border border-red-400/40 pointer-events-none">
