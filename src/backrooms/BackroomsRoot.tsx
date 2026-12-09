@@ -14,6 +14,7 @@ import { loadLocalStats, saveLocalMatchResult } from './game/localStats';
 import { L2_ESCAPE_WALL_POS } from './game/xonoticMapLevel2';
 import { L3_ESCAPE_WALL_POS } from './game/xonoticMapLevel3';
 import { L4_ESCAPE_WALL_POS } from './game/xonoticMapLevel4';
+import { HiddenGame } from '../hub/HiddenGame';
 
 type AppState = 'NICKNAME' | 'LOBBY' | 'PLAYING';
 
@@ -21,7 +22,8 @@ interface BackroomsRootProps {
   onExit: () => void;
 }
 
-export function BackroomsRoot({ onExit }: BackroomsRootProps) {
+/** BACKROOMS 게임 본체. 허브에서는 BackroomsRoot 잠금 화면을 통해 가려져 있다. */
+export function BackroomsGame({ onExit }: BackroomsRootProps) {
   const [user, setUser] = useState<any>(null);
   const [appState, setAppState] = useState<AppState>('NICKNAME');
   const [gameState, setGameState] = useState<XonoticGameState | null>(null);
@@ -416,4 +418,13 @@ export function BackroomsRoot({ onExit }: BackroomsRootProps) {
       </AnimatePresence>
     </div>
   );
+}
+
+/**
+ * BACKROOMS는 현재 허브에서 숨겨져 있습니다.
+ * 게임 본체는 위의 `BackroomsGame`에 그대로 보관되어 있으며,
+ * 이 컴포넌트를 다시 `<BackroomsGame onExit={onExit} />`로 되돌리면 플레이할 수 있습니다.
+ */
+export function BackroomsRoot({ onExit }: BackroomsRootProps) {
+  return <HiddenGame title="BACKROOMS" onExit={onExit} />;
 }
