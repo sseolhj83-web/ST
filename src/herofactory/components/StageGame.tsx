@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Sparkles, Swords, UserRound } from 'lucide-react';
-import { HeroCharacter } from '../game/types';
-import { rasterizeDrawing } from '../game/drawing';
+import { CANVAS_SIZE, HeroCharacter } from '../game/types';
+import { computeArmPivot, rasterizeDrawing } from '../game/drawing';
 import {
   SKILL_PATTERN_LABEL,
   analyzeMotion,
@@ -234,6 +234,10 @@ interface Hud {
 
 interface Assets {
   hero: HTMLCanvasElement | null;
+  /** 팔/무기 레이어(별도 그림). 있으면 사격/이동 시 이 레이어가 회전한다. */
+  heroArm: HTMLCanvasElement | null;
+  /** heroArm 회전 pivot (그림 좌표계 0~400) */
+  armPivot: { x: number; y: number };
   skill: HTMLCanvasElement | null;
   role: HeroCharacter['role'];
   /** 그림에서 추론한 걸음새·기술 궤적 */
@@ -1337,8 +1341,29 @@ function drawPlayer(ctx: CanvasRenderingContext2D, state: GameState, assets: Ass
     drawDefaultHero(ctx, color);
   }
 
-  // 손에 든 블래스터. 쏘는 순간 총구가 앞으로 튀어나온다.
-  if (!dying) {
+  const hasArmLayer = Boolean(assets.heroArm);
+  const pivotLX = (assets.armPivot.x / CANVAS_SIZE) * 80 - 40;
+  const pivotLY = (assets.armPivot.y / CANVAS_SIZE) * 80 - 78;
+  // 팔 레이어 모션: 걷기 스윙 + 사격 시 앞으로 내밀기/반동 + 피격/쓰러짐.
+  const walkSwing = moving ? Math.sin(phase) * 0.55 : Math.sin(state.time * 2.1) * 0.06;
+  const shootKick = -shoot * 0.95;
+  const hurtKick = hurt * 0.7;
+  const fallKick = fallEase * 0.9;
+  const armAngle = walkSwing + shootKick + hurtKick + fallKick;
+
+  if (hasArmLayer && assets.heroArm) {
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 10;
+    ctx.translate(pivotLX, pivotLY);
+    ctx.rotate(armAngle);
+    // 사격 순간 팔이 살짝 앞으로 뻗는다.
+    ctx.translate(shoot * 4, shoot * -1);
+    ctx.translate(-pivotLX, -pivotLY);
+    ctx.drawImage(assets.heroArm, -40, -78, 80, 80);
+    ctx.restore();
+  } else if (!dying) {
+    // 팔 레이어가 없는 기존 캐릭터용 기본 블래스터.
     ctx.save();
     ctx.translate(shoot * 3, 0);
     ctx.fillStyle = '#0f172a';
@@ -1358,8 +1383,15 @@ function drawPlayer(ctx: CanvasRenderingContext2D, state: GameState, assets: Ass
     const f = clamp((shoot - 0.12) / 0.88, 0, 1);
     const len = 12 + f * 22;
     ctx.save();
-    ctx.translate(40 + shoot * 4, -40);
     ctx.globalAlpha *= clamp(f * 1.5, 0, 1);
+    if (hasArmLayer) {
+      // 팔 레이어가 있으면 총구를 팔 회전에 맞춰 pivot 기준으로 배치한다.
+      ctx.translate(pivotLX, pivotLY);
+      ctx.rotate(armAngle);
+      ctx.translate(shoot * 4 + 30, -2);
+    } else {
+      ctx.translate(40 + shoot * 4, -40);
+    }
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -1628,6 +1660,14 @@ export function StageGame({ character, onExit, onBackToCharacter }: StageGamePro
     () => rasterizeDrawing(character.drawing, 256),
     [character.drawing],
   );
+  const armSprite = useMemo(
+    () => rasterizeDrawing(character.armDrawing ?? [], 256),
+    [character.armDrawing],
+  );
+  const armPivot = useMemo(
+    () => computeArmPivot(character.armDrawing ?? []),
+    [character.armDrawing],
+  );
   const skillSprite = useMemo(
     () => rasterizeDrawing(character.skill ?? [], 256),
     [character.skill],
@@ -1639,11 +1679,13 @@ export function StageGame({ character, onExit, onBackToCharacter }: StageGamePro
   const assets = useMemo<Assets>(
     () => ({
       hero: heroSprite,
+      heroArm: armSprite,
+      armPivot,
       skill: skillSprite,
       role: character.role,
       motion,
     }),
-    [heroSprite, skillSprite, character.role, motion],
+    [heroSprite, armSprite, armPivot, skillSprite, character.role, motion],
   );
 
   useEffect(() => {

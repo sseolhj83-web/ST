@@ -1,5 +1,36 @@
 import { CANVAS_SIZE, DrawingStroke } from './types';
 
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
+/**
+ * 팔/무기 레이어의 회전 pivot(어깨 위치)을 그리기 좌표계 기준으로 추정한다.
+ * 팔 그림의 바운딩 박스에서 몸통 쪽(중앙)에 가까운 안쪽 끝을 pivot으로 잡는다.
+ */
+export function computeArmPivot(strokes: DrawingStroke[]): { x: number; y: number } {
+  const pts = strokes.flatMap((s) => (s.tool === 'BRUSH' ? s.points : []));
+  if (pts.length === 0) return { x: CANVAS_SIZE * 0.58, y: CANVAS_SIZE * 0.48 };
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const bodyCenter = CANVAS_SIZE * 0.5;
+  const pivotX =
+    Math.abs(minX - bodyCenter) <= Math.abs(maxX - bodyCenter) ? minX : maxX;
+  const pivotY = minY + (maxY - minY) * 0.38;
+  return {
+    x: clamp(pivotX, CANVAS_SIZE * 0.2, CANVAS_SIZE * 0.8),
+    y: clamp(pivotY, CANVAS_SIZE * 0.2, CANVAS_SIZE * 0.82),
+  };
+}
+
 /**
  * 드로잉 스트로크를 offscreen canvas에 그린다.
  * 지우개는 destination-out으로 처리해 "자기보다 먼저 그린 획"만 지운다.

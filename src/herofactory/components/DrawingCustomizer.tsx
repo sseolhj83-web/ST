@@ -27,25 +27,36 @@ export function DrawingCustomizer({
   mode = 'HERO',
 }: DrawingCustomizerProps) {
   const isSkill = mode === 'SKILL';
+  const [layer, setLayer] = useState<'BODY' | 'ARM'>('BODY');
   const initialStrokes = isSkill ? (character.skill ?? []) : character.drawing;
   const [strokes, setStrokes] = useState<DrawingStroke[]>(initialStrokes);
   const strokesRef = useRef<DrawingStroke[]>(initialStrokes);
+  const [armStrokes, setArmStrokes] = useState<DrawingStroke[]>(character.armDrawing ?? []);
+  const armStrokesRef = useRef<DrawingStroke[]>(character.armDrawing ?? []);
   const [tool, setTool] = useState<Tool>('BRUSH');
   const [color, setColor] = useState(DRAWING_COLORS[0]);
   const [brushWidth, setBrushWidth] = useState(8);
   const drawingRef = useRef(false);
   const svgRef = useRef<SVGSVGElement>(null);
 
+  const editingArm = !isSkill && layer === 'ARM';
+  const activeStrokes = editingArm ? armStrokes : strokes;
+  const activeRef = editingArm ? armStrokesRef : strokesRef;
+
   // 획을 그리는 중에는 로컬 상태만 갱신해 전체 화면 리렌더링을 막고,
   // 획이 끝날 때 한 번만 캐릭터 데이터에 반영한다. (그리는 동안 끊김 방지)
-  const persist = (next: DrawingStroke[]) =>
-    onUpdate(isSkill ? { skill: next } : { drawing: next });
+  const persist = (next: DrawingStroke[]) => {
+    if (isSkill) onUpdate({ skill: next });
+    else if (editingArm) onUpdate({ armDrawing: next });
+    else onUpdate({ drawing: next });
+  };
   const applyStrokes = (next: DrawingStroke[], commit = false) => {
-    strokesRef.current = next;
-    setStrokes(next);
+    activeRef.current = next;
+    if (editingArm) setArmStrokes(next);
+    else setStrokes(next);
     if (commit) persist(next);
   };
-  const commitStrokes = () => persist(strokesRef.current);
+  const commitStrokes = () => persist(activeRef.current);
 
   const pointFromEvent = (e: ReactPointerEvent<SVGSVGElement>) => {
     const rect = svgRef.current!.getBoundingClientRect();
@@ -107,7 +118,7 @@ export function DrawingCustomizer({
     commitStrokes();
   };
 
-  const undo = () => applyStrokes(strokesRef.current.slice(0, -1), true);
+  const undo = () => applyStrokes(activeRef.current.slice(0, -1), true);
   const clearAll = () => applyStrokes([], true);
   const isHero = character.role === 'HERO';
 
@@ -131,6 +142,8 @@ export function DrawingCustomizer({
           <DrawingPreview
             character={character}
             strokes={strokes}
+            armStrokes={isSkill ? [] : armStrokes}
+            activeLayer={!isSkill ? layer : undefined}
             size={230}
             className="rounded-2xl"
           />
@@ -146,11 +159,13 @@ export function DrawingCustomizer({
           {isSkill ? '기술' : isHero ? '히어로' : '빌런'}
         </span>
         <p className="text-xs text-slate-400 text-center">
-          {strokes.length === 0
+          {activeStrokes.length === 0
             ? isSkill
               ? '아직 기술이 없습니다. 캔버스에 기술을 그려보세요!'
-              : '아직 그림이 없습니다. 캔버스에 첫 획을 그려보세요!'
-            : `${strokes.length}개의 획으로 만들어진 ${isSkill ? '나만의 기술' : '나만의 캐릭터'}`}
+              : editingArm
+                ? '사격 팔/무기 레이어가 비어 있습니다. 팔이나 무기를 그려보세요!'
+                : '아직 그림이 없습니다. 캔버스에 첫 획을 그려보세요!'
+            : `${activeStrokes.length}개의 획 · ${isSkill ? '기술' : editingArm ? '사격 팔/무기 레이어' : '몸통 레이어'}`}
         </p>
       </aside>
 
@@ -164,13 +179,44 @@ export function DrawingCustomizer({
             <p className="text-sm text-slate-400 mt-1">
               {isSkill
                 ? '그린 그림이 전투에서 날아가는 기술이 됩니다 · 비워 두면 기본 기술을 사용합니다'
-                : '마우스나 손가락으로 그린 그림이 그대로 캐릭터가 됩니다 · 획 단위로 지우려면 되돌리기, 부분 지우개는 지우개 도구를 쓰세요'}
+                : '몸통을 그리고, "사격 팔/무기" 레이어에 팔이나 무기를 따로 그리면 전투에서 팔이 실제로 움직입니다.'}
             </p>
+            {!isSkill && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  onClick={() => setLayer('BODY')}
+                  aria-pressed={layer === 'BODY'}
+                  className={`px-3 py-2 rounded-lg text-sm font-bold border transition-colors ${
+                    layer === 'BODY'
+                      ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                      : 'bg-slate-800/80 text-slate-300 border-white/10 hover:bg-slate-700'
+                  }`}
+                >
+                  몸통 레이어
+                </button>
+                <button
+                  onClick={() => setLayer('ARM')}
+                  aria-pressed={layer === 'ARM'}
+                  className={`px-3 py-2 rounded-lg text-sm font-bold border transition-colors ${
+                    layer === 'ARM'
+                      ? 'bg-amber-400 text-slate-950 border-amber-300'
+                      : 'bg-slate-800/80 text-slate-300 border-white/10 hover:bg-slate-700'
+                  }`}
+                >
+                  사격 팔/무기 레이어
+                </button>
+                <span className="self-center text-xs text-slate-400">
+                  {layer === 'ARM'
+                    ? '지금 그리는 획은 사격할 때 움직이는 팔/무기가 됩니다.'
+                    : '몸통을 먼저 그리고 팔 레이어로 전환해 보세요.'}
+                </span>
+              </div>
+            )}
           </div>
           <div className="flex gap-2">
             <button
               onClick={undo}
-              disabled={strokes.length === 0}
+              disabled={activeStrokes.length === 0}
               className="flex items-center gap-1.5 px-3 py-2 bg-slate-800/80 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed border border-white/10 rounded-lg text-sm font-bold transition-colors"
             >
               <Undo2 className="w-4 h-4" />
@@ -178,7 +224,7 @@ export function DrawingCustomizer({
             </button>
             <button
               onClick={clearAll}
-              disabled={strokes.length === 0}
+              disabled={activeStrokes.length === 0}
               className="flex items-center gap-1.5 px-3 py-2 bg-slate-800/80 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed border border-white/10 rounded-lg text-sm font-bold transition-colors"
             >
               <Trash2 className="w-4 h-4" />
@@ -264,6 +310,8 @@ export function DrawingCustomizer({
           <DrawingPreview
             character={character}
             strokes={strokes}
+            armStrokes={isSkill ? [] : armStrokes}
+            activeLayer={!isSkill ? layer : undefined}
             className="absolute inset-0 w-full h-full rounded-2xl"
           />
           <svg
@@ -279,10 +327,14 @@ export function DrawingCustomizer({
             onLostPointerCapture={handlePointerEnd}
             aria-label="캐릭터 그리기 캔버스"
           />
-          {strokes.length === 0 && (
+          {activeStrokes.length === 0 && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               <p className="px-5 py-3 rounded-xl bg-slate-900/70 text-slate-200 text-sm md:text-base font-bold text-center">
-                {isSkill ? '여기에 기술을 그려보세요!' : '여기에 캐릭터를 그려보세요!'}
+                {isSkill
+                  ? '여기에 기술을 그려보세요!'
+                  : editingArm
+                    ? '여기에 사격 팔/무기를 그려보세요!'
+                    : '여기에 캐릭터를 그려보세요!'}
               </p>
             </div>
           )}

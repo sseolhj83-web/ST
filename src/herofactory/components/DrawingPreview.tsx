@@ -5,6 +5,10 @@ interface DrawingPreviewProps {
   character: HeroCharacter;
   /** 드로잉 중에는 아직 커밋되지 않은 획을 직접 넘겨 실시간으로 보여준다. */
   strokes?: DrawingStroke[];
+  /** 팔/무기 레이어 획. 넘기면 몸통 위에 함께 렌더링한다. */
+  armStrokes?: DrawingStroke[];
+  /** 편집 중인 레이어. 지정하면 다른 레이어를 흐리게 보여준다. */
+  activeLayer?: 'BODY' | 'ARM';
   size?: number;
   className?: string;
 }
@@ -94,6 +98,42 @@ function eraserShape(s: DrawingStroke, key: number) {
   );
 }
 
+function renderStrokeGroups(
+  groups: StrokeGroup[],
+  maskId: string,
+  keyPrefix: string,
+) {
+  return groups.map((group, gi) => (
+    <g
+      key={`${keyPrefix}-${gi}`}
+      mask={group.erasers.length > 0 ? `url(#${maskId}-${gi})` : undefined}
+    >
+      {group.brushes.map((s, si) => {
+        const d = pathFromPoints(s);
+        return d ? (
+          <path
+            key={si}
+            d={d}
+            fill="none"
+            stroke={s.color}
+            strokeWidth={s.width}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : (
+          <circle
+            key={si}
+            cx={s.points[0].x}
+            cy={s.points[0].y}
+            r={Math.max(s.width / 2, 1.5)}
+            fill={s.color}
+          />
+        );
+      })}
+    </g>
+  ));
+}
+
 /**
  * 사용자가 그린 획을 그대로 렌더링하는 미리보기.
  * 드로잉 캔버스(읽기 전용 레이어)와 완성 화면에서 함께 사용한다.
@@ -101,15 +141,22 @@ function eraserShape(s: DrawingStroke, key: number) {
 export function DrawingPreview({
   character,
   strokes,
+  armStrokes,
+  activeLayer,
   size = 200,
   className = '',
 }: DrawingPreviewProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const maskId = `erase-${uid}`;
+  const armMaskId = `erase-arm-${uid}`;
   const glowId = `glow-${uid}`;
   const c = CANVAS_SIZE;
   const isHero = character.role === 'HERO';
-  const groups = groupStrokes(strokes ?? character.drawing);
+  const bodyGroups = groupStrokes(strokes ?? character.drawing);
+  const resolvedArm = armStrokes ?? character.armDrawing ?? [];
+  const armGroups = groupStrokes(resolvedArm);
+  const bodyDim = activeLayer === 'ARM' ? 0.28 : 1;
+  const armDim = activeLayer === 'BODY' ? 0.28 : 1;
 
   return (
     <svg
@@ -125,9 +172,17 @@ export function DrawingPreview({
           <stop offset="0%" stopColor={isHero ? '#fbbf24' : '#ef4444'} stopOpacity="0.18" />
           <stop offset="100%" stopColor={isHero ? '#fbbf24' : '#ef4444'} stopOpacity="0" />
         </radialGradient>
-        {groups.map((group, gi) =>
+        {bodyGroups.map((group, gi) =>
           group.erasers.length > 0 ? (
-            <mask key={gi} id={`${maskId}-${gi}`}>
+            <mask key={`b-${gi}`} id={`${maskId}-${gi}`}>
+              <rect x="0" y="0" width={c} height={c} fill="white" />
+              {group.erasers.map(eraserShape)}
+            </mask>
+          ) : null,
+        )}
+        {armGroups.map((group, gi) =>
+          group.erasers.length > 0 ? (
+            <mask key={`a-${gi}`} id={`${armMaskId}-${gi}`}>
               <rect x="0" y="0" width={c} height={c} fill="white" />
               {group.erasers.map(eraserShape)}
             </mask>
@@ -139,38 +194,13 @@ export function DrawingPreview({
       <rect x="0" y="0" width={c} height={c} rx="18" fill="#fbfaf6" />
       <rect x="0" y="0" width={c} height={c} rx="18" fill={`url(#${glowId})`} />
 
-      {/* 사용자가 그린 그림: 그린 순서대로, 뒤에 나온 지우개만 적용 */}
-      {groups.map((group, gi) => (
-        <g
-          key={gi}
-          mask={
-            group.erasers.length > 0 ? `url(#${maskId}-${gi})` : undefined
-          }
-        >
-          {group.brushes.map((s, si) => {
-            const d = pathFromPoints(s);
-            return d ? (
-              <path
-                key={si}
-                d={d}
-                fill="none"
-                stroke={s.color}
-                strokeWidth={s.width}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : (
-              <circle
-                key={si}
-                cx={s.points[0].x}
-                cy={s.points[0].y}
-                r={Math.max(s.width / 2, 1.5)}
-                fill={s.color}
-              />
-            );
-          })}
-        </g>
-      ))}
+      {/* 몸통 레이어 */}
+      <g opacity={bodyDim}>{renderStrokeGroups(bodyGroups, maskId, 'body')}</g>
+
+      {/* 사격 팔/무기 레이어 (몸통 위에 겹쳐짐) */}
+      {armGroups.length > 0 && (
+        <g opacity={armDim}>{renderStrokeGroups(armGroups, armMaskId, 'arm')}</g>
+      )}
 
       {/* 역할별 액자 */}
       <rect

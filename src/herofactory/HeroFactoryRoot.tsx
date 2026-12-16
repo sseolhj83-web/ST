@@ -163,6 +163,7 @@ export function HeroFactoryRoot({ onExit }: HeroFactoryRootProps) {
                       name: '',
                       role: 'HERO',
                       drawing: [],
+                      armDrawing: [],
                       skill: [],
                     });
                     setStep('START');

@@ -19,6 +19,8 @@ export interface HeroCharacter {
   name: string;
   role: Role;
   drawing: DrawingStroke[];
+  /** 사격/공격 때 따로 움직일 팔(무기) 레이어. 비어 있으면 몸통 그림만 사용한다. */
+  armDrawing?: DrawingStroke[];
   /** 전투에서 사용하는 기술 그림. 비어 있으면 기본 기술을 쓴다. */
   skill?: DrawingStroke[];
 }
