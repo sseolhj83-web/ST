@@ -399,40 +399,56 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
 
   function render(ctx: CanvasRenderingContext2D, s: GameState, t: number) {
     ctx.clearRect(0, 0, W, H);
-    // ground
-    ctx.fillStyle = '#4f7a3a';
+    // ground base
+    const grassA = s.flags.factoryDecision === 'built' ? '#5f7448' : '#5f8f4a';
+    const grassB = s.flags.factoryDecision === 'built' ? '#567042' : '#588646';
+    ctx.fillStyle = grassA;
     ctx.fillRect(0, 0, W, H);
-    // subtle grass patches
     for (let y = 0; y < H; y += 40) {
       for (let x = 0; x < W; x += 40) {
-        ctx.fillStyle = (x / 40 + y / 40) % 2 === 0 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.025)';
+        const even = ((x / 40) + (y / 40)) % 2 === 0;
+        ctx.fillStyle = even ? grassB : 'rgba(255,255,255,0.018)';
         ctx.fillRect(x, y, 40, 40);
+        ctx.fillStyle = even ? 'rgba(30,60,20,0.10)' : 'rgba(255,255,255,0.04)';
+        ctx.fillRect(x + 6, y + 10, 2, 5);
+        ctx.fillRect(x + 26, y + 24, 2, 5);
+        ctx.fillRect(x + 14, y + 30, 2, 4);
+        if ((x + y) % 80 === 0) {
+          ctx.fillStyle = 'rgba(255,245,180,0.10)';
+          ctx.beginPath(); ctx.arc(x + 18, y + 16, 2, 0, Math.PI * 2); ctx.fill();
+        }
       }
     }
-    // decos
-    for (const d of visibleDecos(s)) drawDeco(ctx, d, t, s);
-    // buildings / solids
-    for (const solid of visibleSolids(s)) drawSolid(ctx, solid, s);
-    // interactables markers
-    for (const item of visibleInteractables(s)) drawInteractable(ctx, item, t);
-    // NPCs
-    for (const npc of npcs) drawNpc(ctx, npc, t, s);
+    ctx.strokeStyle = 'rgba(60,40,20,0.25)';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, W - 20, H - 20);
 
-    // player
+    for (const d of visibleDecos(s)) drawDeco(ctx, d, t, s);
+    for (const solid of visibleSolids(s)) {
+      if (solid.kind === 'building' || solid.kind === 'tree') {
+        ctx.fillStyle = 'rgba(0,0,0,0.16)';
+        ctx.beginPath();
+        ctx.ellipse(solid.x + solid.w / 2 + 6, solid.y + solid.h + 4, solid.w * 0.45, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    for (const solid of visibleSolids(s)) drawSolid(ctx, solid, s);
+    for (const item of visibleInteractables(s)) drawInteractable(ctx, item, t);
+    for (const npc of npcs) drawNpc(ctx, npc, t, s);
     drawPlayer(ctx, s.player, t);
 
-    // pollution overlay
     if (s.flags.factoryDecision === 'built') {
-      ctx.fillStyle = `rgba(90, 84, 72, ${clamp((55 - s.stats.environment) / 120, 0.05, 0.28)})`;
+      const haze = clamp((55 - s.stats.environment) / 120, 0.05, 0.28);
+      ctx.fillStyle = `rgba(98, 92, 80, ${haze})`;
       ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = 'rgba(120,110,90,0.08)';
+      ctx.fillRect(820, 0, 300, 260);
     } else if (s.flags.factoryDecision === 'rejected') {
-      ctx.fillStyle = 'rgba(120, 220, 120, 0.04)';
+      ctx.fillStyle = 'rgba(120, 220, 120, 0.05)';
       ctx.fillRect(0, 0, W, H);
     }
-
-    // vignette
-    const g = ctx.createRadialGradient(W / 2, H / 2, 180, W / 2, H / 2, 680);
-    g.addColorStop(0, 'rgba(0,0,0,0)');
+    const g = ctx.createRadialGradient(W / 2, H / 2, 180, W / 2, H / 2, 700);
+    g.addColorStop(0, 'rgba(255,250,220,0.05)');
     g.addColorStop(1, 'rgba(0,0,0,0.35)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
@@ -440,27 +456,53 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
 
   function drawDeco(ctx: CanvasRenderingContext2D, d: Deco, t: number, s: GameState) {
     if (d.kind === 'road') {
-      ctx.fillStyle = '#8a7b68';
+      ctx.fillStyle = '#7f7668';
       ctx.fillRect(d.x, d.y, d.w, d.h);
-      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillStyle = '#8b8274';
+      ctx.fillRect(d.x + 2, d.y + 2, d.w - 4, d.h - 4);
+      // edge stones
+      ctx.fillStyle = 'rgba(70,60,50,0.25)';
+      if (d.w > d.h) { ctx.fillRect(d.x, d.y, d.w, 3); ctx.fillRect(d.x, d.y + d.h - 3, d.w, 3); }
+      else { ctx.fillRect(d.x, d.y, 3, d.h); ctx.fillRect(d.x + d.w - 3, d.y, 3, d.h); }
+      // lane marks
+      ctx.fillStyle = 'rgba(255,245,210,0.55)';
       if (d.w > d.h) {
-        for (let x = d.x + 10; x < d.x + d.w; x += 40) ctx.fillRect(x, d.y + d.h / 2 - 2, 18, 4);
+        for (let x = d.x + 12; x < d.x + d.w; x += 44) roundRect(ctx, x, d.y + d.h / 2 - 3, 22, 6, 2), ctx.fill();
       } else {
-        for (let y = d.y + 10; y < d.y + d.h; y += 40) ctx.fillRect(d.x + d.w / 2 - 2, y, 4, 18);
+        for (let y = d.y + 12; y < d.y + d.h; y += 44) roundRect(ctx, d.x + d.w / 2 - 3, y, 6, 22, 2), ctx.fill();
       }
+      // subtle cracks
+      ctx.strokeStyle = 'rgba(40,35,30,0.12)'; ctx.lineWidth = 1;
+      for (let i=0;i<6;i++){ const rx=d.x+20+i*160%(Math.max(20,d.w-30)); const ry=d.y+10+(i*37)%(Math.max(10,d.h-12)); ctx.beginPath(); ctx.moveTo(rx,ry); ctx.lineTo(rx+10,ry+4); ctx.stroke(); }
     } else if (d.kind === 'plaza') {
       ctx.fillStyle = '#cdbb98';
       ctx.fillRect(d.x, d.y, d.w, d.h);
-      ctx.strokeStyle = 'rgba(120,90,50,0.25)';
-      for (let x = d.x; x < d.x + d.w; x += 30) { ctx.beginPath(); ctx.moveTo(x, d.y); ctx.lineTo(x, d.y + d.h); ctx.stroke(); }
-      for (let y = d.y; y < d.y + d.h; y += 30) { ctx.beginPath(); ctx.moveTo(d.x, y); ctx.lineTo(d.x + d.w, y); ctx.stroke(); }
+      for (let x = d.x; x < d.x + d.w; x += 30) {
+        for (let y = d.y; y < d.y + d.h; y += 30) {
+          ctx.fillStyle = ((x+y)/30)%2===0 ? '#d6c6a6' : '#c3b08d';
+          ctx.fillRect(x+1,y+1,28,28);
+        }
+      }
+      ctx.strokeStyle = 'rgba(120,90,50,0.25)'; ctx.lineWidth=1;
+      for (let x = d.x; x <= d.x + d.w; x += 30) { ctx.beginPath(); ctx.moveTo(x, d.y); ctx.lineTo(x, d.y + d.h); ctx.stroke(); }
+      for (let y = d.y; y <= d.y + d.h; y += 30) { ctx.beginPath(); ctx.moveTo(d.x, y); ctx.lineTo(d.x + d.w, y); ctx.stroke(); }
+      // fountain
+      ctx.fillStyle = '#b8a88a'; ctx.beginPath(); ctx.arc(d.x + d.w/2, d.y + d.h/2, 20, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#7fc8ea'; ctx.beginPath(); ctx.arc(d.x + d.w/2, d.y + d.h/2, 14, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.arc(d.x + d.w/2, d.y + d.h/2, 6, 0, Math.PI*2); ctx.stroke();
     } else if (d.kind === 'park') {
       ctx.fillStyle = s.flags.factoryDecision === 'built' ? '#6f8d57' : '#6ea85a';
       ctx.fillRect(d.x, d.y, d.w, d.h);
+      ctx.fillStyle = s.flags.factoryDecision === 'built' ? '#7a9662' : '#7fba69';
+      roundRect(ctx, d.x + 10, d.y + 10, d.w - 20, d.h - 20, 10); ctx.fill();
+      // path
+      ctx.fillStyle = '#cdb48f';
+      roundRect(ctx, d.x + d.w*0.45, d.y + 20, 28, d.h - 40, 10); ctx.fill();
+      // pond highlight / bushes
+      ctx.fillStyle = '#6da35c';
+      ctx.beginPath(); ctx.ellipse(d.x + d.w * 0.72, d.y + d.h * 0.58, 46, 28, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.fillRect(d.x + 10, d.y + 10, d.w - 20, d.h - 20);
-      ctx.fillStyle = '#7fb36a';
-      ctx.beginPath(); ctx.ellipse(d.x + d.w * 0.7, d.y + d.h * 0.55, 46, 28, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(d.x + d.w * 0.68, d.y + d.h * 0.5, 18, 10, -0.3, 0, Math.PI*2); ctx.fill();
     } else if (d.kind === 'garden') {
       ctx.fillStyle = '#7ab85f';
       roundRect(ctx, d.x, d.y, d.w, d.h, 8); ctx.fill();
@@ -499,45 +541,83 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
 
   function drawSolid(ctx: CanvasRenderingContext2D, solid: Solid, s: GameState) {
     if (solid.kind === 'building') {
-      ctx.fillStyle = 'rgba(0,0,0,0.18)';
-      ctx.fillRect(solid.x + 6, solid.y + 10, solid.w, solid.h);
-      ctx.fillStyle = solid.color || '#475569';
-      roundRect(ctx, solid.x, solid.y, solid.w, solid.h, 6); ctx.fill();
+      // shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.20)';
+      roundRect(ctx, solid.x + 8, solid.y + 12, solid.w, solid.h, 8); ctx.fill();
+      // wall
+      const wall = solid.color || '#475569';
+      ctx.fillStyle = wall;
+      roundRect(ctx, solid.x, solid.y + 8, solid.w, solid.h - 8, 6); ctx.fill();
+      // wall highlight / texture
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
+      ctx.fillRect(solid.x + 6, solid.y + 14, solid.w - 12, solid.h - 24);
+      for (let y=solid.y+20; y<solid.y+solid.h-16; y+=10){ ctx.fillStyle='rgba(0,0,0,0.04)'; ctx.fillRect(solid.x+6,y,solid.w-12,1); }
+      // roof
       ctx.fillStyle = solid.roof || '#94a3b8';
       ctx.beginPath();
-      ctx.moveTo(solid.x - 6, solid.y + 18);
+      ctx.moveTo(solid.x - 8, solid.y + 22);
       ctx.lineTo(solid.x + solid.w / 2, solid.y - 18);
-      ctx.lineTo(solid.x + solid.w + 6, solid.y + 18);
+      ctx.lineTo(solid.x + solid.w + 8, solid.y + 22);
       ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 2; ctx.stroke();
+      // roof highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.beginPath(); ctx.moveTo(solid.x + solid.w/2, solid.y - 14); ctx.lineTo(solid.x + solid.w - 10, solid.y + 18); ctx.lineTo(solid.x + solid.w/2 + 8, solid.y + 18); ctx.closePath(); ctx.fill();
       // windows
-      for (let wy = solid.y + 40; wy < solid.y + solid.h - 20; wy += 28) {
-        for (let wx = solid.x + 16; wx < solid.x + solid.w - 16; wx += 30) {
-          ctx.fillStyle = (solid.id === 'factory' ? '#fde68a' : '#bfdbfe');
-          ctx.fillRect(wx, wy, 14, 14);
+      for (let wy = solid.y + 44; wy < solid.y + solid.h - 24; wy += 30) {
+        for (let wx = solid.x + 18; wx < solid.x + solid.w - 18; wx += 32) {
+          ctx.fillStyle = '#1e293b'; roundRect(ctx, wx-1, wy-1, 18, 18, 3); ctx.fill();
+          ctx.fillStyle = (solid.id === 'factory' ? '#fde68a' : '#dbeafe');
+          roundRect(ctx, wx, wy, 16, 16, 2); ctx.fill();
+          ctx.strokeStyle = 'rgba(30,41,59,0.35)'; ctx.lineWidth=1;
+          ctx.beginPath(); ctx.moveTo(wx+8, wy); ctx.lineTo(wx+8, wy+16); ctx.moveTo(wx, wy+8); ctx.lineTo(wx+16, wy+8); ctx.stroke();
         }
       }
       // door
-      ctx.fillStyle = '#1f2937';
-      ctx.fillRect(solid.x + solid.w / 2 - 12, solid.y + solid.h - 28, 24, 28);
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 11px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(solid.label || '', solid.x + solid.w / 2, solid.y + solid.h + 14);
-      ctx.textAlign = 'start';
+      const dx = solid.x + solid.w / 2 - 14;
+      const dy = solid.y + solid.h - 32;
+      ctx.fillStyle = '#3b2a1a'; roundRect(ctx, dx, dy, 28, 32, 4); ctx.fill();
+      ctx.fillStyle = '#5b3f2a'; roundRect(ctx, dx+3, dy+3, 10, 12, 2); ctx.fill(); roundRect(ctx, dx+15, dy+3, 10, 12, 2); ctx.fill();
+      ctx.fillStyle = '#6b4a30'; roundRect(ctx, dx+3, dy+18, 10, 11, 2); ctx.fill(); roundRect(ctx, dx+15, dy+18, 10, 11, 2); ctx.fill();
+      ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(dx+22, dy+17, 1.8, 0, Math.PI*2); ctx.fill();
+      // sign
+      ctx.fillStyle = 'rgba(15,23,42,0.72)'; const label = solid.label || '';
+      ctx.font = 'bold 11px sans-serif'; const tw = ctx.measureText(label).width;
+      roundRect(ctx, solid.x + solid.w/2 - tw/2 - 8, solid.y + solid.h + 6, tw+16, 18, 8); ctx.fill();
+      ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'center'; ctx.fillText(label, solid.x + solid.w/2, solid.y + solid.h + 19); ctx.textAlign = 'start';
     } else if (solid.kind === 'tree') {
-      ctx.fillStyle = '#6b4f2a';
-      ctx.fillRect(solid.x + 12, solid.y + 18, 10, 18);
-      ctx.fillStyle = s.flags.factoryDecision === 'built' ? '#6b8f52' : '#3f8f46';
-      ctx.beginPath(); ctx.arc(solid.x + 17, solid.y + 14, 18, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.beginPath(); ctx.arc(solid.x + 13, solid.y + 10, 7, 0, Math.PI * 2); ctx.fill();
+      const sick = s.flags.factoryDecision === 'built';
+      // trunk
+      ctx.fillStyle = '#6b4a2d'; roundRect(ctx, solid.x + 12, solid.y + 14, 10, 22, 3); ctx.fill();
+      ctx.fillStyle = '#8a623f'; ctx.fillRect(solid.x + 14, solid.y + 16, 2, 16);
+      // leaves layers
+      const leaf1 = sick ? '#6b8a55' : '#3f9a4a';
+      const leaf2 = sick ? '#7a9662' : '#57b25f';
+      const leaf3 = sick ? '#5f7a4d' : '#2f8440';
+      ctx.fillStyle = leaf3; ctx.beginPath(); ctx.arc(solid.x + 17, solid.y + 10, 18, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = leaf1; ctx.beginPath(); ctx.arc(solid.x + 12, solid.y + 8, 12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = leaf2; ctx.beginPath(); ctx.arc(solid.x + 24, solid.y + 12, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.10)'; ctx.beginPath(); ctx.arc(solid.x + 11, solid.y + 4, 5, 0, Math.PI*2); ctx.fill();
     } else if (solid.kind === 'water') {
-      ctx.fillStyle = s.flags.factoryDecision === 'built' ? '#6a8ea0' : '#4aa3d8';
+      const bad = s.flags.factoryDecision === 'built';
+      ctx.fillStyle = bad ? '#6b93a2' : '#4aa3d8';
       roundRect(ctx, solid.x, solid.y, solid.w, solid.h, 18); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-      for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.ellipse(solid.x + 35 + i * 40, solid.y + 35 + (i % 2) * 20, 18, 6, 0, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.fillStyle = bad ? '#7aa0ad' : '#6bc0ea';
+      roundRect(ctx, solid.x + 6, solid.y + 6, solid.w - 12, solid.h - 12, 14); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 4; i++) {
+        const yy = solid.y + 22 + i * 22;
+        ctx.beginPath();
+        for (let x = solid.x + 14; x < solid.x + solid.w - 14; x += 18) {
+          ctx.quadraticCurveTo(x + 9, yy - 4, x + 18, yy);
+        }
+        ctx.stroke();
+      }
+      // shore
+      ctx.strokeStyle = 'rgba(90,70,40,0.18)'; ctx.lineWidth = 3; ctx.strokeRect(solid.x+2, solid.y+2, solid.w-4, solid.h-4);
     } else if (solid.kind === 'wall') {
-      // invisible boundary; skip draw
+      // invisible boundary
     }
   }
 
@@ -559,120 +639,124 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
   function drawNpc(ctx: CanvasRenderingContext2D, npc: Npc, t: number, s: GameState) {
     const bob = Math.sin(t * 2 + npc.x) * 1.5;
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
-    ctx.beginPath(); ctx.ellipse(npc.x, npc.y + 18, 12, 5, 0, 0, Math.PI * 2); ctx.fill();
-
-    // 몸
+    ctx.beginPath(); ctx.ellipse(npc.x, npc.y + 20, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
+    // legs
+    ctx.strokeStyle = '#2f2a28'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(npc.x - 4, npc.y + 10 + bob); ctx.lineTo(npc.x - 5, npc.y + 19); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(npc.x + 4, npc.y + 10 + bob); ctx.lineTo(npc.x + 5, npc.y + 19); ctx.stroke();
+    // body
     ctx.fillStyle = npc.color;
-    roundRect(ctx, npc.x - 12, npc.y - 6 + bob, 24, 22, 8); ctx.fill();
+    roundRect(ctx, npc.x - 12, npc.y - 4 + bob, 24, 20, 7); ctx.fill();
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    roundRect(ctx, npc.x - 8, npc.y - 2 + bob, 16, 6, 4); ctx.fill();
-
-    // 머리
-    const hy = npc.y - 17 + bob;
+    roundRect(ctx, npc.x - 7, npc.y - 1 + bob, 14, 8, 4); ctx.fill();
+    // arms
+    ctx.strokeStyle = npc.color; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(npc.x - 11, npc.y + 2 + bob); ctx.lineTo(npc.x - 16, npc.y + 10 + bob); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(npc.x + 11, npc.y + 2 + bob); ctx.lineTo(npc.x + 16, npc.y + 10 + bob); ctx.stroke();
     ctx.fillStyle = '#f6d7c3';
-    ctx.beginPath(); ctx.arc(npc.x, hy, 10, 0, Math.PI * 2); ctx.fill();
-
-    // 머리카락(부드러운 캡)
+    ctx.beginPath(); ctx.arc(npc.x - 16, npc.y + 11 + bob, 2.2, 0, Math.PI*2); ctx.arc(npc.x + 16, npc.y + 11 + bob, 2.2, 0, Math.PI*2); ctx.fill();
+    // head
+    const hy = npc.y - 16 + bob;
+    ctx.fillStyle = '#f6d7c3';
+    ctx.beginPath(); ctx.arc(npc.x, hy, 10.5, 0, Math.PI * 2); ctx.fill();
+    // hair
     ctx.fillStyle = npc.accent;
     ctx.beginPath();
-    ctx.arc(npc.x, hy - 1, 10.5, Math.PI, 0);
-    ctx.quadraticCurveTo(npc.x + 10, hy + 4, npc.x + 7, hy + 2);
+    ctx.arc(npc.x, hy - 1, 11, Math.PI, 0);
+    ctx.quadraticCurveTo(npc.x + 11, hy + 5, npc.x + 7, hy + 2);
     ctx.quadraticCurveTo(npc.x, hy - 2, npc.x - 7, hy + 2);
-    ctx.quadraticCurveTo(npc.x - 10, hy + 4, npc.x - 10.5, hy - 1);
-    ctx.closePath();
-    ctx.fill();
-
-    // 얼굴
+    ctx.quadraticCurveTo(npc.x - 11, hy + 5, npc.x - 11, hy - 1);
+    ctx.closePath(); ctx.fill();
+    // face
     ctx.fillStyle = '#2f2a28';
-    ctx.beginPath(); ctx.arc(npc.x - 3, hy + 1, 1.3, 0, Math.PI * 2); ctx.arc(npc.x + 3, hy + 1, 1.3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(npc.x - 3.2, hy + 1.2, 1.35, 0, Math.PI * 2); ctx.arc(npc.x + 3.2, hy + 1.2, 1.35, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(npc.x - 3.4, hy + 0.5, 0.45, 0, Math.PI * 2); ctx.arc(npc.x + 2.6, hy + 0.5, 0.45, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#8b5e5a';
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(npc.x, hy + 4.5, 2.2, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.arc(npc.x - 3.6, hy + 0.7, 0.5, 0, Math.PI * 2); ctx.arc(npc.x + 2.8, hy + 0.7, 0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#8b5e5a'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(npc.x, hy + 4.8, 2.3, 0.12 * Math.PI, 0.88 * Math.PI); ctx.stroke();
     ctx.fillStyle = 'rgba(244,114,182,0.25)';
-    ctx.beginPath(); ctx.ellipse(npc.x - 5.5, hy + 3.5, 2.2, 1.2, 0, 0, Math.PI * 2); ctx.ellipse(npc.x + 5.5, hy + 3.5, 2.2, 1.2, 0, 0, Math.PI * 2); ctx.fill();
-
+    ctx.beginPath(); ctx.ellipse(npc.x - 5.8, hy + 3.8, 2.2, 1.2, 0, 0, Math.PI * 2); ctx.ellipse(npc.x + 5.8, hy + 3.8, 2.2, 1.2, 0, 0, Math.PI * 2); ctx.fill();
     if (npc.id === 'elder') {
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(npc.x - 3.2, hy + 1, 2.6, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(npc.x + 3.2, hy + 1, 2.6, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(npc.x - 0.6, hy + 1); ctx.lineTo(npc.x + 0.6, hy + 1); ctx.stroke();
+      ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(npc.x - 3.2, hy + 1.2, 2.8, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(npc.x + 3.2, hy + 1.2, 2.8, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(npc.x - 0.5, hy + 1.2); ctx.lineTo(npc.x + 0.5, hy + 1.2); ctx.stroke();
     }
-
-    // 이름표
+    // name tag
     ctx.fillStyle = 'rgba(15,23,42,0.78)';
     const label = npc.name;
     ctx.font = '10px sans-serif';
     const tw = ctx.measureText(label).width;
-    roundRect(ctx, npc.x - tw / 2 - 5, npc.y - 44 + bob, tw + 10, 14, 6); ctx.fill();
-    ctx.fillStyle = '#f8fafc';
-    ctx.textAlign = 'center';
-    ctx.fillText(label, npc.x, npc.y - 33 + bob);
-    ctx.textAlign = 'start';
+    roundRect(ctx, npc.x - tw / 2 - 6, npc.y - 44 + bob, tw + 12, 15, 7); ctx.fill();
+    ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'center'; ctx.fillText(label, npc.x, npc.y - 33 + bob); ctx.textAlign = 'start';
 
     const hasQuestForNpc = (npc.id === 'mayor' && hasQuest(s, 'factory', 'active')) || (npc.id === 'luna' && hasQuest(s, 'park', 'active')) || (npc.id === 'mina' && hasQuest(s, 'crime', 'active')) || (npc.id === 'elder' && hasQuest(s, 'elder', 'active'));
     if (hasQuestForNpc) {
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath(); ctx.arc(npc.x + 14, npc.y - 36 + bob, 7, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#78350f'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', npc.x + 14, npc.y - 32.5 + bob); ctx.textAlign = 'start';
+      const by = npc.y - 56 + bob + Math.sin(t * 4) * 2;
+      ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(npc.x, by, 8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#78350f'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', npc.x, by + 4); ctx.textAlign = 'start';
     }
   }
 
   function drawPlayer(ctx: CanvasRenderingContext2D, p: GameState['player'], t: number) {
     const moving = keysRef.current['arrowleft'] || keysRef.current['arrowright'] || keysRef.current['arrowup'] || keysRef.current['arrowdown'] || keysRef.current['w'] || keysRef.current['a'] || keysRef.current['s'] || keysRef.current['d'];
-    const bob = Math.sin(t * (moving ? 10 : 3)) * 1.5;
+    const bob = Math.sin(t * (moving ? 10 : 3)) * 1.8;
+    const leg = moving ? Math.sin(t * 10) * 3 : 0;
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
-    ctx.beginPath(); ctx.ellipse(p.x, p.y + 18, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
-
-    // 몸
-    ctx.fillStyle = '#3b82f6';
-    roundRect(ctx, p.x - 12, p.y - 6 + bob, 24, 22, 8); ctx.fill();
-    ctx.fillStyle = '#93c5fd';
-    roundRect(ctx, p.x - 7, p.y - 1 + bob, 14, 5, 3); ctx.fill();
-
-    // 머리
-    const hy = p.y - 17 + bob;
+    ctx.beginPath(); ctx.ellipse(p.x, p.y + 20, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
+    // legs
+    ctx.strokeStyle = '#31456b'; ctx.lineWidth = 3.2; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(p.x - 4, p.y + 10 + bob); ctx.lineTo(p.x - 5 - leg, p.y + 20); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(p.x + 4, p.y + 10 + bob); ctx.lineTo(p.x + 5 + leg, p.y + 20); ctx.stroke();
+    // shoes
+    ctx.fillStyle = '#3f2f25';
+    ctx.beginPath(); ctx.ellipse(p.x - 5 - leg, p.y + 20, 3.2, 1.8, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(p.x + 5 + leg, p.y + 20, 3.2, 1.8, 0, 0, Math.PI*2); ctx.fill();
+    // body
+    ctx.fillStyle = '#3b82f6'; roundRect(ctx, p.x - 12, p.y - 5 + bob, 24, 21, 7); ctx.fill();
+    ctx.fillStyle = '#60a5fa'; roundRect(ctx, p.x - 7, p.y - 2 + bob, 14, 7, 4); ctx.fill();
+    // belt
+    ctx.fillStyle = '#1e3a5f'; ctx.fillRect(p.x - 10, p.y + 9 + bob, 20, 3);
+    ctx.fillStyle = '#fbbf24'; ctx.fillRect(p.x - 2, p.y + 8.5 + bob, 4, 4);
+    // arms
+    ctx.strokeStyle = '#3b82f6'; ctx.lineWidth = 3;
+    const armSwing = moving ? Math.sin(t * 10) * 2.5 : 0;
+    ctx.beginPath(); ctx.moveTo(p.x - 11, p.y + 1 + bob); ctx.lineTo(p.x - 16, p.y + 10 + bob + armSwing); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(p.x + 11, p.y + 1 + bob); ctx.lineTo(p.x + 16, p.y + 10 + bob - armSwing); ctx.stroke();
     ctx.fillStyle = '#f6d7c3';
-    ctx.beginPath(); ctx.arc(p.x, hy, 10, 0, Math.PI * 2); ctx.fill();
-
-    // 머리카락
+    ctx.beginPath(); ctx.arc(p.x - 16, p.y + 11 + bob + armSwing, 2.2, 0, Math.PI*2); ctx.arc(p.x + 16, p.y + 11 + bob - armSwing, 2.2, 0, Math.PI*2); ctx.fill();
+    // head
+    const hy = p.y - 17 + bob;
+    ctx.fillStyle = '#f6d7c3'; ctx.beginPath(); ctx.arc(p.x, hy, 10.5, 0, Math.PI * 2); ctx.fill();
+    // hair
     ctx.fillStyle = '#4a3728';
     ctx.beginPath();
-    ctx.arc(p.x, hy - 1, 10.5, Math.PI, 0);
-    ctx.quadraticCurveTo(p.x + 10, hy + 4, p.x + 7, hy + 2);
+    ctx.arc(p.x, hy - 1, 11, Math.PI, 0);
+    ctx.quadraticCurveTo(p.x + 11, hy + 5, p.x + 7, hy + 2);
     ctx.quadraticCurveTo(p.x, hy - 2, p.x - 7, hy + 2);
-    ctx.quadraticCurveTo(p.x - 10, hy + 4, p.x - 10.5, hy - 1);
-    ctx.closePath();
-    ctx.fill();
-
-    // 눈/입 (방향에 따라)
+    ctx.quadraticCurveTo(p.x - 11, hy + 5, p.x - 11, hy - 1);
+    ctx.closePath(); ctx.fill();
+    // face
     const lookX = p.dir === 'left' ? -2 : p.dir === 'right' ? 2 : 0;
     const lookY = p.dir === 'up' ? -1 : 0;
     if (p.dir !== 'up') {
       ctx.fillStyle = '#2f2a28';
-      ctx.beginPath(); ctx.arc(p.x - 3 + lookX, hy + 1 + lookY, 1.3, 0, Math.PI * 2); ctx.arc(p.x + 3 + lookX, hy + 1 + lookY, 1.3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(p.x - 3.2 + lookX, hy + 1.2 + lookY, 1.35, 0, Math.PI * 2); ctx.arc(p.x + 3.2 + lookX, hy + 1.2 + lookY, 1.35, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(p.x - 3.4 + lookX, hy + 0.5 + lookY, 0.45, 0, Math.PI * 2); ctx.arc(p.x + 2.6 + lookX, hy + 0.5 + lookY, 0.45, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#8b5e5a';
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(p.x + lookX * 0.4, hy + 4.8, 2.1, 0.12 * Math.PI, 0.88 * Math.PI); ctx.stroke();
+      ctx.beginPath(); ctx.arc(p.x - 3.6 + lookX, hy + 0.7 + lookY, 0.5, 0, Math.PI * 2); ctx.arc(p.x + 2.8 + lookX, hy + 0.7 + lookY, 0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#8b5e5a'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(p.x + lookX * 0.4, hy + 5, 2.1, 0.12 * Math.PI, 0.88 * Math.PI); ctx.stroke();
       ctx.fillStyle = 'rgba(244,114,182,0.22)';
-      ctx.beginPath(); ctx.ellipse(p.x - 5.5 + lookX * 0.5, hy + 3.5, 2.1, 1.1, 0, 0, Math.PI * 2); ctx.ellipse(p.x + 5.5 + lookX * 0.5, hy + 3.5, 2.1, 1.1, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(p.x - 5.8 + lookX * 0.5, hy + 3.8, 2.1, 1.1, 0, 0, Math.PI * 2); ctx.ellipse(p.x + 5.8 + lookX * 0.5, hy + 3.8, 2.1, 1.1, 0, 0, Math.PI * 2); ctx.fill();
     } else {
-      // 뒤돌아볼 때는 눈 대신 머리결만 보이게
-      ctx.strokeStyle = 'rgba(74,55,40,0.5)';
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(p.x - 3, hy - 1, 2, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
-      ctx.beginPath(); ctx.arc(p.x + 3, hy - 1, 2, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+      ctx.fillStyle = '#4a3728';
+      ctx.beginPath(); ctx.ellipse(p.x, hy + 2, 6, 5, 0, 0, Math.PI*2); ctx.fill();
     }
-
-    // 작은 방향 포인터
-    ctx.fillStyle = 'rgba(147,197,253,0.9)';
+    // small player marker
+    ctx.fillStyle = 'rgba(147,197,253,0.95)';
     const dx = p.dir === 'left' ? -12 : p.dir === 'right' ? 12 : 0;
-    const dy = p.dir === 'up' ? -8 : p.dir === 'down' ? 12 : 0;
-    ctx.beginPath(); ctx.arc(p.x + dx * 0.7, p.y + 2 + bob + dy * 0.7, 2.2, 0, Math.PI * 2); ctx.fill();
+    const dy = p.dir === 'up' ? -8 : p.dir === 'down' ? 13 : 0;
+    ctx.beginPath(); ctx.arc(p.x + dx * 0.75, p.y + 2 + bob + dy * 0.75, 2.3, 0, Math.PI * 2); ctx.fill();
   }
 
   function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
