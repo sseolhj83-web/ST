@@ -177,6 +177,7 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
   const lastTimeRef = useRef(0);
   const rafRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
+  const chooseDialogueRef = useRef<(choice: DialogueChoice) => void>(() => {});
 
   useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => { dialogueRef.current = dialogue; }, [dialogue]);
@@ -184,10 +185,10 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
   const scripts = useMemo(() => makeScripts(), []);
 
   const npcs = useMemo<Npc[]>(() => [
-    { id: 'mayor', name: '시장님 해롤드', x: 540, y: 315, color: '#1e3a8a', accent: '#fbbf24', script: scripts.mayor, startNode: () => 'start' },
+    { id: 'mayor', name: '시장님 해롤드', x: 540, y: 315, color: '#1e3a8a', accent: '#d1d5db', script: scripts.mayor, startNode: () => 'start' },
     { id: 'luna', name: '공원지기 루나', x: 250, y: 245, color: '#166534', accent: '#86efac', script: scripts.luna, startNode: () => 'start' },
     { id: 'mina', name: '상점 주인 미나', x: 810, y: 410, color: '#9f1239', accent: '#fda4af', script: scripts.mina, startNode: () => 'start' },
-    { id: 'elder', name: '어르신 준', x: 760, y: 565, color: '#78350f', accent: '#fcd34d', script: scripts.elder, startNode: () => 'start' },
+    { id: 'elder', name: '어르신 준', x: 760, y: 565, color: '#78350f', accent: '#e5e7eb', script: scripts.elder, startNode: () => 'start' },
   ], [scripts]);
 
   const solids = useMemo<Solid[]>(() => [
@@ -294,18 +295,44 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
       keysRef.current[k] = true;
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' '].includes(k)) e.preventDefault();
       if (e.repeat) return;
-      if (k === 'e' || k === 'enter' || k === ' ') {
-        if (dialogueRef.current) return;
-        tryInteract();
+
+      if (k === 'escape') { setDialogue(null); setQuestOpen(false); return; }
+
+      if (k === 'q') {
+        if (!dialogueRef.current) setQuestOpen((v) => !v);
+        return;
       }
-      if (k === 'q') setQuestOpen((v) => !v);
-      if (k === 'escape') { setDialogue(null); setQuestOpen(false); }
+
+      const currentDialogue = dialogueRef.current;
+      if (currentDialogue && /^[1-9]$/.test(k)) {
+        const node = currentDialogue.script[currentDialogue.node];
+        const choices = node ? node.choices(stateRef.current) : [];
+        const idx = Number(k) - 1;
+        if (choices[idx]) chooseDialogueRef.current(choices[idx]);
+        return;
+      }
+
+      if (k === 'e' || k === 'enter' || k === ' ') {
+        if (currentDialogue) {
+          const node = currentDialogue.script[currentDialogue.node];
+          const choices = node ? node.choices(stateRef.current) : [];
+          if (choices.length === 0) {
+            setDialogue(null);
+          } else {
+            // 선택지가 여러 개면 실수 방지를 위해 숫자/클릭으로 고르게 둔다.
+            // 선택지가 1개뿐이면 Enter/Space로 진행.
+            if (choices.length === 1) chooseDialogueRef.current(choices[0]);
+          }
+          return;
+        }
+        if (!questOpen) tryInteract();
+      }
     };
     const onUp = (e: KeyboardEvent) => { keysRef.current[e.key.toLowerCase()] = false; };
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
     return () => { window.removeEventListener('keydown', onDown); window.removeEventListener('keyup', onUp); };
-  }, [tryInteract]);
+  }, [tryInteract, questOpen]);
 
   // autosave on meaningful state changes (debounced by savedAt check outside)
   useEffect(() => {
@@ -323,8 +350,6 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
       const dt = Math.min(0.05, (time - lastTimeRef.current) / 1000 || 0.016);
       lastTimeRef.current = time;
       const s = stateRef.current;
-      let next = s;
-      let moved = false;
       if (!dialogueRef.current && !questOpen) {
         const keys = keysRef.current;
         let dx = 0; let dy = 0;
@@ -336,18 +361,16 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
           const len = Math.hypot(dx, dy) || 1;
           dx /= len; dy /= len;
           const speed = s.player.speed * dt;
-          let nx = s.player.x + dx * speed;
-          let ny = s.player.y + dy * speed;
           const dir: Direction = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
-          if (!canMoveTo(s, nx, s.player.y)) nx = s.player.x;
-          if (!canMoveTo(s, nx, ny)) ny = s.player.y;
-          nx = clamp(nx, 30, W - 30);
-          ny = clamp(ny, 30, H - 30);
-          if (nx !== s.player.x || ny !== s.player.y || dir !== s.player.dir) {
-            next = { ...s, player: { ...s.player, x: nx, y: ny, dir } };
-            stateRef.current = next;
-            setState(next);
-            moved = true;
+          // 축별로 이동해 벽에 붙어도 미끄러지듯 움직이게 한다.
+          let finalX = s.player.x;
+          let finalY = s.player.y;
+          const tryX = clamp(s.player.x + dx * speed, 30, W - 30);
+          const tryY = clamp(s.player.y + dy * speed, 30, H - 30);
+          if (canMoveTo(s, tryX, finalY)) finalX = tryX;
+          if (canMoveTo({ ...s, player: { ...s.player, x: finalX } }, finalX, tryY)) finalY = tryY;
+          if (finalX !== s.player.x || finalY !== s.player.y || dir !== s.player.dir) {
+            stateRef.current = { ...s, player: { ...s.player, x: finalX, y: finalY, dir } };
           }
         }
       }
@@ -365,7 +388,7 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
           if (Math.hypot(cur.player.x - cx, cur.player.y - cy) < 52) { hint = item.prompt; break; }
         }
       }
-      setInteractHint(hint);
+      setInteractHint((prev) => (prev === hint ? prev : hint));
 
       render(ctx, cur, time / 1000);
       rafRef.current = requestAnimationFrame(loop);
@@ -534,60 +557,122 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
   }
 
   function drawNpc(ctx: CanvasRenderingContext2D, npc: Npc, t: number, s: GameState) {
-    const bob = Math.sin(t * 2 + npc.x) * 2;
-    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    const bob = Math.sin(t * 2 + npc.x) * 1.5;
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.beginPath(); ctx.ellipse(npc.x, npc.y + 18, 12, 5, 0, 0, Math.PI * 2); ctx.fill();
+
+    // 몸
     ctx.fillStyle = npc.color;
-    roundRect(ctx, npc.x - 13, npc.y - 8 + bob, 26, 24, 8); ctx.fill();
-    ctx.fillStyle = '#f3d7b6';
-    ctx.beginPath(); ctx.arc(npc.x, npc.y - 16 + bob, 10, 0, Math.PI * 2); ctx.fill();
+    roundRect(ctx, npc.x - 12, npc.y - 6 + bob, 24, 22, 8); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    roundRect(ctx, npc.x - 8, npc.y - 2 + bob, 16, 6, 4); ctx.fill();
+
+    // 머리
+    const hy = npc.y - 17 + bob;
+    ctx.fillStyle = '#f6d7c3';
+    ctx.beginPath(); ctx.arc(npc.x, hy, 10, 0, Math.PI * 2); ctx.fill();
+
+    // 머리카락(부드러운 캡)
     ctx.fillStyle = npc.accent;
-    ctx.fillRect(npc.x - 10, npc.y - 24 + bob, 20, 5);
-    ctx.fillStyle = '#111827';
-    ctx.beginPath(); ctx.arc(npc.x - 3, npc.y - 17 + bob, 1.5, 0, Math.PI * 2); ctx.arc(npc.x + 3, npc.y - 17 + bob, 1.5, 0, Math.PI * 2); ctx.fill();
-    // name
-    ctx.fillStyle = 'rgba(15,23,42,0.75)';
+    ctx.beginPath();
+    ctx.arc(npc.x, hy - 1, 10.5, Math.PI, 0);
+    ctx.quadraticCurveTo(npc.x + 10, hy + 4, npc.x + 7, hy + 2);
+    ctx.quadraticCurveTo(npc.x, hy - 2, npc.x - 7, hy + 2);
+    ctx.quadraticCurveTo(npc.x - 10, hy + 4, npc.x - 10.5, hy - 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // 얼굴
+    ctx.fillStyle = '#2f2a28';
+    ctx.beginPath(); ctx.arc(npc.x - 3, hy + 1, 1.3, 0, Math.PI * 2); ctx.arc(npc.x + 3, hy + 1, 1.3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(npc.x - 3.4, hy + 0.5, 0.45, 0, Math.PI * 2); ctx.arc(npc.x + 2.6, hy + 0.5, 0.45, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#8b5e5a';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(npc.x, hy + 4.5, 2.2, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+    ctx.fillStyle = 'rgba(244,114,182,0.25)';
+    ctx.beginPath(); ctx.ellipse(npc.x - 5.5, hy + 3.5, 2.2, 1.2, 0, 0, Math.PI * 2); ctx.ellipse(npc.x + 5.5, hy + 3.5, 2.2, 1.2, 0, 0, Math.PI * 2); ctx.fill();
+
+    if (npc.id === 'elder') {
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(npc.x - 3.2, hy + 1, 2.6, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(npc.x + 3.2, hy + 1, 2.6, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(npc.x - 0.6, hy + 1); ctx.lineTo(npc.x + 0.6, hy + 1); ctx.stroke();
+    }
+
+    // 이름표
+    ctx.fillStyle = 'rgba(15,23,42,0.78)';
     const label = npc.name;
     ctx.font = '10px sans-serif';
     const tw = ctx.measureText(label).width;
-    roundRect(ctx, npc.x - tw / 2 - 5, npc.y - 42 + bob, tw + 10, 14, 6); ctx.fill();
+    roundRect(ctx, npc.x - tw / 2 - 5, npc.y - 44 + bob, tw + 10, 14, 6); ctx.fill();
     ctx.fillStyle = '#f8fafc';
     ctx.textAlign = 'center';
-    ctx.fillText(label, npc.x, npc.y - 31 + bob);
+    ctx.fillText(label, npc.x, npc.y - 33 + bob);
     ctx.textAlign = 'start';
-    // quest marker
+
     const hasQuestForNpc = (npc.id === 'mayor' && hasQuest(s, 'factory', 'active')) || (npc.id === 'luna' && hasQuest(s, 'park', 'active')) || (npc.id === 'mina' && hasQuest(s, 'crime', 'active')) || (npc.id === 'elder' && hasQuest(s, 'elder', 'active'));
     if (hasQuestForNpc) {
       ctx.fillStyle = '#fbbf24';
-      ctx.beginPath(); ctx.arc(npc.x + 14, npc.y - 34 + bob, 7, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#78350f'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', npc.x + 14, npc.y - 30 + bob); ctx.textAlign = 'start';
+      ctx.beginPath(); ctx.arc(npc.x + 14, npc.y - 36 + bob, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#78350f'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', npc.x + 14, npc.y - 32.5 + bob); ctx.textAlign = 'start';
     }
   }
 
   function drawPlayer(ctx: CanvasRenderingContext2D, p: GameState['player'], t: number) {
-    const bob = Math.sin(t * (keysRef.current['arrowleft'] || keysRef.current['arrowright'] || keysRef.current['arrowup'] || keysRef.current['arrowdown'] || keysRef.current['w'] || keysRef.current['a'] || keysRef.current['s'] || keysRef.current['d'] ? 10 : 3)) * 1.5;
-    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    const moving = keysRef.current['arrowleft'] || keysRef.current['arrowright'] || keysRef.current['arrowup'] || keysRef.current['arrowdown'] || keysRef.current['w'] || keysRef.current['a'] || keysRef.current['s'] || keysRef.current['d'];
+    const bob = Math.sin(t * (moving ? 10 : 3)) * 1.5;
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.beginPath(); ctx.ellipse(p.x, p.y + 18, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
-    // body
-    ctx.fillStyle = '#2563eb';
-    roundRect(ctx, p.x - 13, p.y - 8 + bob, 26, 24, 8); ctx.fill();
-    // head
-    ctx.fillStyle = '#f3d7b6';
-    ctx.beginPath(); ctx.arc(p.x, p.y - 17 + bob, 10, 0, Math.PI * 2); ctx.fill();
-    // hair
-    ctx.fillStyle = '#3f2a1d';
-    ctx.beginPath(); ctx.arc(p.x, p.y - 20 + bob, 10, Math.PI, Math.PI * 2); ctx.fill();
-    // eyes
-    ctx.fillStyle = '#111827';
-    if (p.dir === 'left') { ctx.fillRect(p.x - 6, p.y - 18 + bob, 2, 2); ctx.fillRect(p.x - 2, p.y - 18 + bob, 2, 2); }
-    else if (p.dir === 'right') { ctx.fillRect(p.x + 2, p.y - 18 + bob, 2, 2); ctx.fillRect(p.x + 6, p.y - 18 + bob, 2, 2); }
-    else if (p.dir === 'up') { ctx.fillRect(p.x - 5, p.y - 20 + bob, 2, 1); ctx.fillRect(p.x + 3, p.y - 20 + bob, 2, 1); }
-    else { ctx.fillRect(p.x - 4, p.y - 17 + bob, 2, 2); ctx.fillRect(p.x + 2, p.y - 17 + bob, 2, 2); }
-    // direction indicator small
+
+    // 몸
+    ctx.fillStyle = '#3b82f6';
+    roundRect(ctx, p.x - 12, p.y - 6 + bob, 24, 22, 8); ctx.fill();
     ctx.fillStyle = '#93c5fd';
-    const dx = p.dir === 'left' ? -10 : p.dir === 'right' ? 10 : 0;
-    const dy = p.dir === 'up' ? -10 : p.dir === 'down' ? 10 : 0;
-    ctx.beginPath(); ctx.arc(p.x + dx * 0.5, p.y + 4 + bob + dy * 0.5, 2.5, 0, Math.PI * 2); ctx.fill();
+    roundRect(ctx, p.x - 7, p.y - 1 + bob, 14, 5, 3); ctx.fill();
+
+    // 머리
+    const hy = p.y - 17 + bob;
+    ctx.fillStyle = '#f6d7c3';
+    ctx.beginPath(); ctx.arc(p.x, hy, 10, 0, Math.PI * 2); ctx.fill();
+
+    // 머리카락
+    ctx.fillStyle = '#4a3728';
+    ctx.beginPath();
+    ctx.arc(p.x, hy - 1, 10.5, Math.PI, 0);
+    ctx.quadraticCurveTo(p.x + 10, hy + 4, p.x + 7, hy + 2);
+    ctx.quadraticCurveTo(p.x, hy - 2, p.x - 7, hy + 2);
+    ctx.quadraticCurveTo(p.x - 10, hy + 4, p.x - 10.5, hy - 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // 눈/입 (방향에 따라)
+    const lookX = p.dir === 'left' ? -2 : p.dir === 'right' ? 2 : 0;
+    const lookY = p.dir === 'up' ? -1 : 0;
+    if (p.dir !== 'up') {
+      ctx.fillStyle = '#2f2a28';
+      ctx.beginPath(); ctx.arc(p.x - 3 + lookX, hy + 1 + lookY, 1.3, 0, Math.PI * 2); ctx.arc(p.x + 3 + lookX, hy + 1 + lookY, 1.3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(p.x - 3.4 + lookX, hy + 0.5 + lookY, 0.45, 0, Math.PI * 2); ctx.arc(p.x + 2.6 + lookX, hy + 0.5 + lookY, 0.45, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#8b5e5a';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(p.x + lookX * 0.4, hy + 4.8, 2.1, 0.12 * Math.PI, 0.88 * Math.PI); ctx.stroke();
+      ctx.fillStyle = 'rgba(244,114,182,0.22)';
+      ctx.beginPath(); ctx.ellipse(p.x - 5.5 + lookX * 0.5, hy + 3.5, 2.1, 1.1, 0, 0, Math.PI * 2); ctx.ellipse(p.x + 5.5 + lookX * 0.5, hy + 3.5, 2.1, 1.1, 0, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // 뒤돌아볼 때는 눈 대신 머리결만 보이게
+      ctx.strokeStyle = 'rgba(74,55,40,0.5)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(p.x - 3, hy - 1, 2, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+      ctx.beginPath(); ctx.arc(p.x + 3, hy - 1, 2, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+    }
+
+    // 작은 방향 포인터
+    ctx.fillStyle = 'rgba(147,197,253,0.9)';
+    const dx = p.dir === 'left' ? -12 : p.dir === 'right' ? 12 : 0;
+    const dy = p.dir === 'up' ? -8 : p.dir === 'down' ? 12 : 0;
+    ctx.beginPath(); ctx.arc(p.x + dx * 0.7, p.y + 2 + bob + dy * 0.7, 2.2, 0, Math.PI * 2); ctx.fill();
   }
 
   function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -607,17 +692,18 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
   const chooseDialogue = (choice: DialogueChoice) => {
     setState((prev) => {
       let next = choice.effect ? choice.effect(prev) : prev;
-      // auto unlock crime quest after certain progress? already handled
       stateRef.current = next;
       saveState(next);
       return next;
     });
+    const cur = dialogueRef.current;
     if (choice.next === 'end') {
       setDialogue(null);
-    } else if (dialogue) {
-      setDialogue({ ...dialogue, node: choice.next });
+    } else if (cur) {
+      setDialogue({ ...cur, node: choice.next });
     }
   };
+  chooseDialogueRef.current = chooseDialogue;
 
   const resetGame = () => {
     const fresh = makeInitialState();
@@ -736,6 +822,7 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
             <div className="text-sm text-slate-300 space-y-1">
               <div><span className="text-amber-200 font-semibold">WASD / 방향키</span> 이동</div>
               <div><span className="text-amber-200 font-semibold">E / Space / Enter</span> 대화·조사</div>
+              <div><span className="text-amber-200 font-semibold">숫자키 / 클릭</span> 선택지 고르기</div>
               <div><span className="text-amber-200 font-semibold">Q</span> 퀘스트 창</div>
               <div><span className="text-amber-200 font-semibold">Esc</span> 닫기</div>
             </div>
