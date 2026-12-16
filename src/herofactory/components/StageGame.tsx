@@ -93,6 +93,11 @@ const PLAYER_H = 58;
 const MAX_HP = 100;
 const SKILL_DAMAGE = 16;
 const BASIC_DAMAGE = 9;
+const SHOOT_ANIM = 0.26;
+const HURT_ANIM = 0.32;
+const LAND_ANIM = 0.2;
+const DEATH_TIME = 1.5;
+const ENEMY_FALL_TIME = 0.7;
 
 interface Enemy {
   id: number;
@@ -111,6 +116,8 @@ interface Enemy {
   aggro: boolean;
   flash: number;
   alive: boolean;
+  /** 쓰러진 뒤 남은 연출 시간(초). 0이면 완전히 사라진다. */
+  death: number;
 }
 
 interface Projectile {
@@ -171,6 +178,16 @@ interface Player {
   flash: number;
   attackCd: number;
   coyote: number;
+  /** 기술을 쏜 직후의 반동 연출 시간 */
+  shootAnim: number;
+  /** 피격당한 직후의 흔들림 연출 시간 */
+  hurtAnim: number;
+  /** 피격 방향 (-1이면 왼쪽으로 밀림) */
+  hurtDir: number;
+  /** 착지 직후의 납작해짐 연출 시간 */
+  landAnim: number;
+  /** 쓰러질 때 넘어지는 방향 */
+  deathDir: number;
 }
 
 interface GameState {
@@ -182,12 +199,14 @@ interface GameState {
   cameraX: number;
   time: number;
   kills: number;
-  status: 'PLAY' | 'CLEAR' | 'GAMEOVER';
+  status: 'PLAY' | 'DYING' | 'CLEAR' | 'GAMEOVER';
   damageFlash: number;
   shake: number;
   notice: string;
   noticeTimer: number;
   gateOpened: boolean[];
+  /** 쓰러지는 연출이 끝날 때까지 남은 시간 */
+  deathTimer: number;
 }
 
 interface Input {
@@ -295,6 +314,11 @@ function createState(): GameState {
       flash: 0,
       attackCd: 0,
       coyote: 0,
+      shootAnim: 0,
+      hurtAnim: 0,
+      hurtDir: 1,
+      landAnim: 0,
+      deathDir: 1,
     },
     enemies: ENEMY_SPAWNS.map((spawn) => {
       const stats = ENEMY_STATS[spawn.kind];
@@ -315,6 +339,7 @@ function createState(): GameState {
         aggro: false,
         flash: 0,
         alive: true,
+        death: 0,
       };
     }),
     projectiles: [],
@@ -329,6 +354,7 @@ function createState(): GameState {
     notice: '빌런을 쓰러뜨리고 오른쪽으로 진행하세요!',
     noticeTimer: 4,
     gateOpened: GATES.map(() => false),
+    deathTimer: 0,
   };
 }
 
@@ -381,13 +407,25 @@ function damagePlayer(state: GameState, amount: number, sourceX: number) {
   p.vx = (p.x + p.w / 2 < sourceX ? -1 : 1) * 210;
   p.vy = -280;
   p.onGround = false;
+  p.hurtAnim = HURT_ANIM;
+  p.hurtDir = p.x + p.w / 2 < sourceX ? -1 : 1;
   burst(state, p.x + p.w / 2, p.y + p.h / 2, '#f87171', 12, 220);
   floatText(state, p.x + p.w / 2, p.y - 10, `-${amount}`, '#fca5a5');
-  if (p.hp <= 0) state.status = 'GAMEOVER';
+  if (p.hp <= 0) {
+    // 바로 게임 오버 화면을 띄우지 않고, 넘어지는 연출을 먼저 보여준다.
+    state.status = 'DYING';
+    state.deathTimer = DEATH_TIME;
+    p.hurtAnim = 0;
+    p.deathDir = p.x + p.w / 2 < sourceX ? -1 : 1;
+    p.vy = -360;
+    p.vx *= 1.15;
+    state.shake = 9;
+  }
 }
 
 function killEnemy(state: GameState, enemy: Enemy) {
   enemy.alive = false;
+  enemy.death = ENEMY_FALL_TIME;
   state.kills += 1;
   state.shake = enemy.kind === 'GRUNT' ? 3 : 8;
   burst(
@@ -453,6 +491,8 @@ function firePlayerShot(state: GameState, assets: Assets) {
     });
   }
   burst(state, p.x + p.w / 2 + p.facing * 28, p.y + p.h * 0.42, '#67e8f9', 6, 110);
+  // 사격 모션: 몸이 뒤로 밀렸다가 돌아오고, 손 위치에 총구 화염이 터진다.
+  p.shootAnim = SHOOT_ANIM;
 }
 
 function fireEnemyShot(state: GameState, enemy: Enemy) {
@@ -561,6 +601,24 @@ function applySkillMotion(state: GameState, shot: Projectile, dt: number) {
 }
 
 function update(state: GameState, input: Input, dt: number, assets: Assets) {
+  if (state.status === 'DYING') {
+    state.time += dt;
+    state.damageFlash = Math.max(0, state.damageFlash - dt * 1.8);
+    state.shake = Math.max(0, state.shake - dt * 30);
+    state.deathTimer = Math.max(0, state.deathTimer - dt);
+    const dead = state.player;
+    dead.vy = Math.min(dead.vy + GRAVITY * dt, MAX_FALL);
+    dead.x = clamp(dead.x + dead.vx * dt, 0, WORLD_WIDTH - dead.w);
+    dead.y += dead.vy * dt;
+    dead.vx *= Math.max(0, 1 - dt * 2.5);
+    if (dead.y + dead.h > GROUND_Y) {
+      dead.y = GROUND_Y - dead.h;
+      dead.vy = 0;
+      dead.vx *= Math.max(0, 1 - dt * 9);
+    }
+    if (state.deathTimer <= 0) state.status = 'GAMEOVER';
+    return;
+  }
   if (state.status !== 'PLAY') return;
   state.time += dt;
   state.damageFlash = Math.max(0, state.damageFlash - dt * 1.8);
@@ -571,6 +629,9 @@ function update(state: GameState, input: Input, dt: number, assets: Assets) {
   p.invuln = Math.max(0, p.invuln - dt);
   p.flash = Math.max(0, p.flash - dt);
   p.attackCd = Math.max(0, p.attackCd - dt);
+  p.shootAnim = Math.max(0, p.shootAnim - dt);
+  p.hurtAnim = Math.max(0, p.hurtAnim - dt);
+  p.landAnim = Math.max(0, p.landAnim - dt);
 
   const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
   if (dir !== 0) {
@@ -599,6 +660,8 @@ function update(state: GameState, input: Input, dt: number, assets: Assets) {
   p.vy = Math.min(p.vy + GRAVITY * dt, MAX_FALL);
   const prevX = p.x;
   const prevBottom = p.y + p.h;
+  const wasGrounded = p.onGround;
+  const fallSpeed = p.vy;
   p.x += p.vx * dt;
   p.y += p.vy * dt;
   p.x = clamp(p.x, 0, WORLD_WIDTH - p.w);
@@ -651,6 +714,12 @@ function update(state: GameState, input: Input, dt: number, assets: Assets) {
   if (p.onGround) p.coyote = 0.1;
   else p.coyote = Math.max(0, p.coyote - dt);
 
+  // 공중에서 떨어져 착지하면 잠깐 납작해지는 착지 모션을 넣는다.
+  if (p.onGround && !wasGrounded && fallSpeed > 360) {
+    p.landAnim = LAND_ANIM;
+    burst(state, p.x + p.w / 2, p.y + p.h, '#cbd5e1', 6, 70);
+  }
+
   if (p.y > VIEW_HEIGHT + 60) {
     damagePlayer(state, 16, p.x + p.w / 2 + 1);
     p.hp = Math.max(1, p.hp); // 낙하 자체는 즉사하지 않는다
@@ -665,6 +734,7 @@ function update(state: GameState, input: Input, dt: number, assets: Assets) {
   }
 
   for (const enemy of state.enemies) {
+    if (enemy.death > 0) enemy.death = Math.max(0, enemy.death - dt);
     if (!enemy.alive) continue;
     const stats = ENEMY_STATS[enemy.kind];
     enemy.flash = Math.max(0, enemy.flash - dt);
@@ -1029,12 +1099,20 @@ function drawVillain(ctx: CanvasRenderingContext2D, enemy: Enemy, time: number) 
   const h = enemy.h;
   ctx.save();
   ctx.translate(enemy.x + w / 2, enemy.y + h);
-  ctx.scale(enemy.dir, 1);
 
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath();
   ctx.ellipse(0, 2, w * 0.48, 7, 0, 0, Math.PI * 2);
   ctx.fill();
+
+  // 쓰러진 빌런은 뒤로 넘어가면서 서서히 사라진다.
+  if (!enemy.alive && enemy.death > 0) {
+    const t = 1 - enemy.death / ENEMY_FALL_TIME;
+    const ease = 1 - Math.pow(1 - t, 3);
+    ctx.globalAlpha = 1 - Math.max(0, (t - 0.45) / 0.55) * 0.9;
+    ctx.rotate(-enemy.dir * (Math.PI / 2) * ease);
+  }
+  ctx.scale(enemy.dir, 1);
 
   if (enemy.kind === 'BOSS') {
     ctx.strokeStyle = `rgba(251,191,36,${0.35 + Math.sin(time * 5) * 0.15})`;
@@ -1172,7 +1250,9 @@ function drawPlayer(ctx: CanvasRenderingContext2D, state: GameState, assets: Ass
   const p = state.player;
   const color = assets.role === 'HERO' ? '#38bdf8' : '#fb7185';
   const motion = assets.motion.character;
-  const blink = p.invuln > 0 && Math.floor(state.time * 18) % 2 === 0;
+  const dying =
+    state.status === 'DYING' || (state.status === 'GAMEOVER' && p.hp <= 0);
+  const blink = !dying && p.invuln > 0 && Math.floor(state.time * 18) % 2 === 0;
 
   // 그림에서 추론한 걸음새: 이동 중에는 통통 튀고, 멈추면 천천히 숨쉬다.
   const moving = Math.abs(p.vx) > 30;
@@ -1183,21 +1263,41 @@ function drawPlayer(ctx: CanvasRenderingContext2D, state: GameState, assets: Ass
   const sway = Math.sin(phase * 0.5) * motion.swayAmp * (moving ? 1 : 0.4);
   const lean = motion.leanAmp * clamp(Math.abs(p.vx) / MOVE_SPEED, 0, 1);
   // 점프 중에는 위로 늘어나고 내려올 때 납작해진다.
-  const stretchY = p.onGround
+  let stretchY = p.onGround
     ? 1
     : clamp(1 + motion.stretch * (p.vy < 0 ? 0.9 : -0.45), 0.82, 1.35);
-  const stretchX = 1 / stretchY;
+  let stretchX = 1 / stretchY;
+
+  // 행동 모션 진행도 (0이면 끝, 1이면 방금 시작)
+  const shoot = clamp(p.shootAnim / SHOOT_ANIM, 0, 1);
+  const hurt = clamp(p.hurtAnim / HURT_ANIM, 0, 1);
+  const land = clamp(p.landAnim / LAND_ANIM, 0, 1);
+  // 쓰러질 때는 이징을 걸어 뒤로 천천히 넘어진다.
+  const fallT = dying ? clamp(1 - state.deathTimer / DEATH_TIME, 0, 1) : 0;
+  const fallEase = 1 - Math.pow(1 - fallT, 3);
+
+  // 사격하면 뒤로 밀리고, 피격당하면 맞은 방향으로 밀린다.
+  const recoilX = -p.facing * shoot * motion.recoil * (0.4 + 0.6 * shoot);
+  const hurtX = p.hurtDir * hurt * 7;
+  // 착지하면 가로로 퍼지고 세로로 눌린다.
+  stretchX *= 1 + land * 0.28;
+  stretchY *= 1 - land * 0.22;
 
   ctx.save();
-  ctx.translate(p.x + p.w / 2, p.y + p.h);
+  ctx.translate(p.x + p.w / 2 + recoilX + hurtX, p.y + p.h + (dying ? 8 * fallEase : 0));
 
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath();
-  ctx.ellipse(0, 2, p.w * 0.6, 7, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 2, p.w * 0.6 * (1 - fallEase * 0.3), 7, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.translate(0, bob);
-  ctx.rotate(sway + lean);
+  ctx.rotate(
+    sway +
+      lean +
+      hurt * p.hurtDir * motion.flinch +
+      fallEase * p.deathDir * (Math.PI / 2) * motion.fall,
+  );
   ctx.scale(p.facing * stretchX, stretchY);
   ctx.globalAlpha = blink ? 0.4 : 1;
 
@@ -1235,6 +1335,49 @@ function drawPlayer(ctx: CanvasRenderingContext2D, state: GameState, assets: Ass
     ctx.restore();
   } else {
     drawDefaultHero(ctx, color);
+  }
+
+  // 손에 든 블래스터. 쏘는 순간 총구가 앞으로 튀어나온다.
+  if (!dying) {
+    ctx.save();
+    ctx.translate(shoot * 3, 0);
+    ctx.fillStyle = '#0f172a';
+    roundRect(ctx, 14, -46, 26, 11, 4);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(56,189,248,0.65)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = shoot > 0.2 ? '#e0f2fe' : '#38bdf8';
+    roundRect(ctx, 33, -43.5, 6, 6, 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 총구 화염: 사격 직후 짧게 뿜어져 나간다.
+  if (shoot > 0.12) {
+    const f = clamp((shoot - 0.12) / 0.88, 0, 1);
+    const len = 12 + f * 22;
+    ctx.save();
+    ctx.translate(40 + shoot * 4, -40);
+    ctx.globalAlpha *= clamp(f * 1.5, 0, 1);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(len, -7);
+    ctx.lineTo(len * 0.62, 0);
+    ctx.lineTo(len, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha *= 0.7;
+    ctx.fillStyle = '#67e8f9';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(len * 0.85, -4);
+    ctx.lineTo(len * 0.55, 0);
+    ctx.lineTo(len * 0.85, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   if (p.invuln > 0) {
@@ -1384,7 +1527,7 @@ function render(
   }
   for (const item of state.pickups) drawPickup(ctx, item);
   for (const enemy of state.enemies) {
-    if (enemy.alive && Math.abs(enemy.x - state.cameraX) < VIEW_WIDTH + 200) {
+    if ((enemy.alive || enemy.death > 0) && Math.abs(enemy.x - state.cameraX) < VIEW_WIDTH + 200) {
       drawVillain(ctx, enemy, state.time);
     }
   }

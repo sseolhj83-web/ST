@@ -66,6 +66,12 @@ export interface CharacterMotion {
   trail: number;
   /** 가만히 있을 때 숨쉬는 높이(px) */
   idleAmp: number;
+  /** 기술을 쏠 때 뒤로 밀리는 거리(px) */
+  recoil: number;
+  /** 피격 시 젖혀지는 각도(rad) */
+  flinch: number;
+  /** 쓰러질 때 회전하는 비율 (1이면 완전히 눕는다) */
+  fall: number;
 }
 
 export interface SkillMotion {
@@ -327,6 +333,9 @@ export function analyzeMotion(
     stretch: 0.05 + Math.max(0, characterStats.verticalBias) * 0.1 + characterStats.curvature * 0.03,
     trail: characterStats.pointCount > 220 ? 3 : characterStats.pointCount > 90 ? 2 : 0,
     idleAmp: 0.6 + characterStats.density * 2,
+    recoil: clamp(4 + characterStats.straightness * 6 + characterStats.curvature * 2, 4, 12),
+    flinch: 0.14 + characterStats.zigzag * 0.2 + characterStats.curvature * 0.08,
+    fall: clamp(0.82 + (1 - characterStats.symmetry) * 0.3, 0.7, 1),
   };
 
   const skill: SkillMotion = {
@@ -352,6 +361,11 @@ export function analyzeMotion(
     `걸음 바운스 ${character.bobAmp.toFixed(1)}px · 속도 ${speedPercent >= 0 ? '+' : ''}${speedPercent}%`,
   ];
   if (character.trail > 0) tags.push('획이 많아 이동 잔상 생성');
+  tags.push(
+    `사격 반동 ${Math.round(character.recoil)}px · 피격 흔들림 ${Math.round(
+      (character.flinch * 180) / Math.PI,
+    )}° · 쓰러짐 ${Math.round(character.fall * 90)}°`,
+  );
 
   const summary = `${element} 그림체 — ${characterWord(character)} 걸음, 기술은 ${SKILL_PATTERN_LABEL[pattern]}`;
 
