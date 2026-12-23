@@ -1,7 +1,7 @@
 import { motion } from 'motion/react';
 
 interface GameHubProps {
-  onSelect: (game: 'HEROFACTORY' | 'THEWRONGCHOICE' | 'WORLDSANDBOX') => void;
+  onSelect: (game: 'HEROFACTORY' | 'THEWRONGCHOICE') => void;
 }
 
 export function GameHub({ onSelect }: GameHubProps) {
@@ -22,7 +22,7 @@ export function GameHub({ onSelect }: GameHubProps) {
           <p className="text-slate-400 text-lg">플레이할 게임을 선택하세요</p>
         </motion.div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8 max-w-6xl w-full">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-5xl w-full">
           <motion.button
             initial={{ opacity: 0, y: 40 }}
             animate={{ opacity: 1, y: 0 }}
@@ -77,32 +77,6 @@ export function GameHub({ onSelect }: GameHubProps) {
             </div>
           </motion.button>
 
-          <motion.button
-            initial={{ opacity: 0, y: 40 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.4 }}
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.98 }}
-            onClick={() => onSelect('WORLDSANDBOX')}
-            className="relative group overflow-hidden rounded-2xl border-2 border-slate-700 hover:border-cyan-400 transition-all duration-300"
-          >
-            <div className="absolute inset-0 bg-gradient-to-br from-slate-800 to-slate-900" />
-            <div className="absolute inset-0 bg-gradient-to-br from-cyan-700/20 to-blue-500/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-            <div className="relative p-8 h-64 flex flex-col justify-between">
-              <div>
-                <h2 className="text-3xl font-bold mb-2 bg-gradient-to-r from-cyan-300 to-blue-400 bg-clip-text text-transparent">
-                  WORLD SANDBOX
-                </h2>
-                <p className="text-slate-300 text-sm leading-relaxed">
-                  2D 신 모드 월드 샌드박스<br />
-                  세계를 둘러보고 지형·건물·재난을 자유롭게 배치하세요
-                </p>
-              </div>
-              <div className="text-xs text-slate-500 uppercase tracking-widest">
-                2D • 샌드박스 • 카메라 • 월드 편집
-              </div>
-            </div>
-          </motion.button>
         </div>
       </div>
     </div>

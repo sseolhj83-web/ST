@@ -10,10 +10,17 @@ interface PlaceableDef {
   icon: string; color: string; w?: number; h?: number; radius?: number; description: string;
 }
 interface PlacedObject { id: string; defId: string; x: number; y: number; }
+type AgentState = 'idle' | 'wander' | 'flee';
+interface Agent {
+  id: string; defId: string; x: number; y: number;
+  vx: number; vy: number; dir: number; // radians
+  state: AgentState; nextDecisionAt: number; speed: number;
+}
 interface DisasterFx { id: string; type: string; x: number; y: number; radius: number; startedAt: number; duration: number; }
 interface Camera { x: number; y: number; zoom: number; }
 interface WorldState {
   objects: PlacedObject[];
+  agents: Agent[];
   terrainPaint: { x: number; y: number; r: number; terrain: TerrainId }[];
   scorched: { x: number; y: number; r: number }[];
   floods: { x: number; y: number; r: number }[];
@@ -74,18 +81,45 @@ const DEF_BY_ID = Object.fromEntries(DEFS.map((d) => [d.id, d])) as Record<strin
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
+function agentSpeed(defId: string) {
+  switch (defId) { case 'bird': return 38; case 'horse': return 34; case 'sheep': return 18; case 'cow': return 14; case 'human': return 24; default: return 18; }
+}
+function makeAgent(defId: string, x: number, y: number): Agent {
+  const dir = Math.random() * Math.PI * 2;
+  return { id: uid(), defId, x, y, vx: Math.cos(dir) * 10, vy: Math.sin(dir) * 10, dir, state: 'wander', nextDecisionAt: 0, speed: agentSpeed(defId) };
+}
+function normalizeAgents(raw: any): Agent[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((a: any) => a && typeof a.defId === 'string' && typeof a.x === 'number' && typeof a.y === 'number').slice(0, 500).map((a: any) => {
+    const defId = String(a.defId);
+    const dir = typeof a.dir === 'number' ? a.dir : Math.random() * Math.PI * 2;
+    const speed = typeof a.speed === 'number' ? a.speed : agentSpeed(defId);
+    const state: AgentState = a.state === 'flee' || a.state === 'idle' || a.state === 'wander' ? a.state : 'wander';
+    return { id: typeof a.id === 'string' ? a.id : uid(), defId, x: a.x, y: a.y, vx: typeof a.vx === 'number' ? a.vx : Math.cos(dir) * 10, vy: typeof a.vy === 'number' ? a.vy : Math.sin(dir) * 10, dir, state, nextDecisionAt: typeof a.nextDecisionAt === 'number' ? a.nextDecisionAt : 0, speed };
+  });
+}
 function makeInitialState(): WorldState {
-  return { objects: [], terrainPaint: [], scorched: [], floods: [], savedAt: null };
+  return { objects: [], agents: [], terrainPaint: [], scorched: [], floods: [], savedAt: null };
 }
 function loadState(): WorldState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return makeInitialState();
-    const p = JSON.parse(raw) as Partial<WorldState>;
+    const p = JSON.parse(raw) as Partial<WorldState> & { objects?: any[]; agents?: any[] };
     const base = makeInitialState();
+    const rawObjects = Array.isArray(p.objects) ? p.objects.filter((o: any) => o && typeof o.defId === 'string' && typeof o.x === 'number' && typeof o.y === 'number').slice(0, 2000) : [];
+    const staticObjects: PlacedObject[] = [];
+    const migratedAgents: Agent[] = [];
+    for (const o of rawObjects) {
+      const def = DEF_BY_ID[o.defId];
+      if (def && def.category === 'life') migratedAgents.push(makeAgent(o.defId, o.x, o.y));
+      else staticObjects.push({ id: typeof o.id === 'string' ? o.id : uid(), defId: o.defId, x: o.x, y: o.y });
+    }
+    const agents = [...normalizeAgents((p as any).agents), ...migratedAgents].slice(0, 500);
     return {
       ...base,
-      objects: Array.isArray(p.objects) ? p.objects.filter((o: any) => o && typeof o.defId === 'string' && typeof o.x === 'number' && typeof o.y === 'number').slice(0, 2000) : [],
+      objects: staticObjects,
+      agents,
       terrainPaint: Array.isArray(p.terrainPaint) ? p.terrainPaint.slice(0, 2000) : [],
       scorched: Array.isArray(p.scorched) ? p.scorched.slice(0, 1000) : [],
       floods: Array.isArray(p.floods) ? p.floods.slice(0, 1000) : [],
@@ -163,7 +197,7 @@ function canPlaceOnTerrain(def: PlaceableDef, terrain: TerrainId): boolean {
   return true;
 }
 
-export function WorldSandboxRoot({ onExit }: { onExit: () => void }) {
+export function WorldSandboxRoot({ onExit, exitLabel = '허브로', title = 'WORLD SANDBOX', subtitle = '카메라로 세계를 둘러보며 자유롭게 배치하고 재난을 일으키는 2D 신 모드' }: { onExit: () => void; exitLabel?: string; title?: string; subtitle?: string }) {
   const [world, setWorld] = useState<WorldState>(() => loadState());
   const worldRef = useRef(world);
   useEffect(() => { worldRef.current = world; }, [world]);
@@ -340,11 +374,16 @@ export function WorldSandboxRoot({ onExit }: { onExit: () => void }) {
     if (def.kind === 'disaster') { triggerDisaster(def, wx, wy); return; }
     if (!canPlaceOnTerrain(def, t)) { showToast('이 위치에는 배치할 수 없습니다.'); return; }
     const objW = def.w || 40; const objH = def.h || 40;
-    const tooClose = w.objects.some((o) => {
+    const tooCloseObj = w.objects.some((o) => {
       const od = DEF_BY_ID[o.defId]; if (!od) return false;
       return Math.hypot(o.x - wx, o.y - wy) < Math.max(16, Math.min(objW, objH, od.w || 40, od.h || 40) * 0.45);
     });
-    if (tooClose) { showToast('너무 가까워서 배치할 수 없습니다.'); return; }
+    const tooCloseAgent = w.agents.some((a) => Math.hypot(a.x - wx, a.y - wy) < 18);
+    if (tooCloseObj || tooCloseAgent) { showToast('너무 가까워서 배치할 수 없습니다.'); return; }
+    if (def.category === 'life') {
+      commitWorld((prev) => ({ ...prev, agents: [...prev.agents, makeAgent(def.id, wx, wy)].slice(-500) }));
+      return;
+    }
     commitWorld((prev) => ({ ...prev, objects: [...prev.objects, { id: uid(), defId: def.id, x: wx, y: wy }].slice(-2000) }));
   }, [selectedId]);
 
@@ -406,12 +445,88 @@ export function WorldSandboxRoot({ onExit }: { onExit: () => void }) {
     return () => canvas.removeEventListener('wheel', onWheelNative);
   }, [clampCamera, screenToWorld]);
 
+  function updateAgents(dt: number, timeMs: number) {
+    const w = worldRef.current;
+    if (w.agents.length === 0) return;
+    const fx = disastersRef.current;
+    let changed = false;
+    const nextAgents = w.agents.map((a) => {
+      let { x, y, vx, vy, dir, state, nextDecisionAt, speed } = a;
+      // flee from active disasters
+      let fleeX = 0; let fleeY = 0; let fleeing = false;
+      for (const f of fx) {
+        const age = (timeMs - f.startedAt) / 1000;
+        if (age < 0 || age > f.duration / 1000 + 0.8) continue;
+        const d = Math.hypot(x - f.x, y - f.y);
+        const r = f.radius + 40;
+        if (d < r) {
+          const push = (r - d) / r;
+          const nx = d === 0 ? Math.random() - 0.5 : (x - f.x) / d;
+          const ny = d === 0 ? Math.random() - 0.5 : (y - f.y) / d;
+          fleeX += nx * push; fleeY += ny * push; fleeing = true;
+        }
+      }
+      if (fleeing) {
+        state = 'flee';
+        const fl = Math.hypot(fleeX, fleeY) || 1;
+        dir = Math.atan2(fleeY / fl, fleeX / fl);
+        const sp = speed * 1.8;
+        vx = Math.cos(dir) * sp; vy = Math.sin(dir) * sp;
+        nextDecisionAt = timeMs + 300;
+      } else {
+        if (state === 'flee') { state = 'wander'; nextDecisionAt = 0; }
+        if (timeMs >= nextDecisionAt) {
+          // decide new behavior
+          const roll = Math.random();
+          if (roll < 0.25) {
+            state = 'idle'; vx = 0; vy = 0; nextDecisionAt = timeMs + 800 + Math.random() * 1600;
+          } else {
+            state = 'wander';
+            dir += (Math.random() - 0.5) * Math.PI * 0.9;
+            const sp = speed * (0.5 + Math.random() * 0.6);
+            vx = Math.cos(dir) * sp; vy = Math.sin(dir) * sp;
+            nextDecisionAt = timeMs + 900 + Math.random() * 1800;
+          }
+        }
+      }
+
+      let nx = x + vx * dt;
+      let ny = y + vy * dt;
+      // bounds
+      const margin = 30;
+      if (nx < margin || nx > MAP_W - margin) { dir = Math.PI - dir; vx = Math.cos(dir) * Math.abs(vx || speed * 0.5); nx = clamp(nx, margin, MAP_W - margin); nextDecisionAt = Math.min(nextDecisionAt, timeMs + 400); }
+      if (ny < margin || ny > MAP_H - margin) { dir = -dir; vy = Math.sin(dir) * Math.abs(vy || speed * 0.5); ny = clamp(ny, margin, MAP_H - margin); nextDecisionAt = Math.min(nextDecisionAt, timeMs + 400); }
+
+      // terrain avoidance (non-birds avoid sea/lake)
+      const t = resolveTerrain(terrainAtBase(nx, ny), nx, ny, w.terrainPaint, w.floods);
+      const canFly = a.defId === 'bird';
+      const blocked = !canFly && (t === 'sea' || t === 'lake');
+      const mountainBlocked = (a.defId === 'cow' || a.defId === 'horse' || a.defId === 'sheep') && t === 'mountain';
+      if (blocked || mountainBlocked) {
+        dir = dir + Math.PI * (0.6 + Math.random() * 0.8);
+        vx = Math.cos(dir) * speed * 0.7; vy = Math.sin(dir) * speed * 0.7;
+        nx = x; ny = y;
+        nextDecisionAt = Math.min(nextDecisionAt, timeMs + 500);
+      }
+
+      if (nx !== a.x || ny !== a.y || vx !== a.vx || vy !== a.vy || state !== a.state || dir !== a.dir) changed = true;
+      return { ...a, x: nx, y: ny, vx, vy, dir, state, nextDecisionAt, speed };
+    });
+    if (changed) {
+      const nextWorld = { ...worldRef.current, agents: nextAgents };
+      worldRef.current = nextWorld;
+      // don't call setWorld every frame; render reads ref. We'll sync occasionally via save.
+    }
+  }
+
   useEffect(() => {
     const canvas = canvasRef.current; if (!canvas) return;
     const ctx = canvas.getContext('2d'); if (!ctx) return;
+    let syncAccum = 0;
     const loop = (time: number) => {
       const dt = Math.min(0.05, (time - lastTimeRef.current) / 1000 || 0.016);
       lastTimeRef.current = time;
+      syncAccum += dt;
       const keys = keysRef.current;
       let dx = 0; let dy = 0;
       if (keys['arrowleft'] || keys['a']) dx -= 1;
@@ -428,6 +543,8 @@ export function WorldSandboxRoot({ onExit }: { onExit: () => void }) {
         const next = prev.filter((f) => now - f.startedAt < f.duration + 1200);
         return next.length === prev.length ? prev : next;
       });
+      updateAgents(dt, performance.now());
+      if (syncAccum > 1.0) { syncAccum = 0; setWorld({ ...worldRef.current }); }
       render(ctx, canvas, worldRef.current, cameraRef.current, disastersRef.current, time);
       rafRef.current = requestAnimationFrame(loop);
     };
@@ -601,7 +718,10 @@ export function WorldSandboxRoot({ onExit }: { onExit: () => void }) {
 
   const saveNow = () => { const stamped = { ...worldRef.current, savedAt: Date.now() }; saveState(stamped); setWorld(stamped); worldRef.current = stamped; showToast('저장되었습니다.'); };
   const clearWorld = () => { const fresh = makeInitialState(); localStorage.removeItem(STORAGE_KEY); setWorld(fresh); worldRef.current = fresh; setDisasters([]); showToast('월드를 초기화했습니다.'); };
-  const deleteLast = () => { commitWorld((prev) => ({ ...prev, objects: prev.objects.slice(0, -1) })); showToast('마지막 오브젝트를 삭제했습니다.'); };
+  const deleteLast = () => { commitWorld((prev) => {
+    if (prev.agents.length > 0) return { ...prev, agents: prev.agents.slice(0, -1) };
+    return { ...prev, objects: prev.objects.slice(0, -1) };
+  }); showToast('마지막 배치를 삭제했습니다.'); };
 
   const cursorLabel = selectedDef ? (selectedDef.kind === 'disaster' ? '클릭으로 재난 발생' : selectedDef.kind === 'terrain' ? '클릭으로 지형 칠하기' : '클릭으로 배치') : '선택 없음';
 
@@ -610,11 +730,11 @@ export function WorldSandboxRoot({ onExit }: { onExit: () => void }) {
       <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-800 bg-slate-950/95">
         <div className="flex items-center gap-3">
           <button onClick={() => { saveState(worldRef.current); onExit(); }} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm">
-            <ArrowLeft size={16} /> 허브로
+            <ArrowLeft size={16} /> {exitLabel}
           </button>
           <div>
-            <h1 className="text-xl md:text-2xl font-black tracking-tight text-cyan-300">WORLD SANDBOX</h1>
-            <p className="text-xs text-slate-400">카메라로 세계를 둘러보며 자유롭게 배치하고 재난을 일으키는 2D 신 모드</p>
+            <h1 className="text-xl md:text-2xl font-black tracking-tight text-cyan-300">{title}</h1>
+            <p className="text-xs text-slate-400">{subtitle}</p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap justify-end">
@@ -694,6 +814,8 @@ export function WorldSandboxRoot({ onExit }: { onExit: () => void }) {
               <span className="text-slate-400">줌</span> {Math.round(camera.zoom * 100)}%
               <span className="mx-2 text-slate-600">|</span>
               <span className="text-slate-400">오브젝트</span> {world.objects.length}
+              <span className="mx-2 text-slate-600">|</span>
+              <span className="text-slate-400">생명체</span> {world.agents.length}
             </div>
           </div>
           <div className="absolute top-3 right-3 pointer-events-none">

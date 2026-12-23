@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, RotateCcw, Save, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Globe, RotateCcw, Save, X } from 'lucide-react';
+import { WorldSandboxRoot } from '../world-sandbox/WorldSandboxRoot';
 
 type Direction = 'down' | 'up' | 'left' | 'right';
 type Stats = { economy: number; happiness: number; environment: number; crime: number; development: number };
@@ -173,6 +174,7 @@ function makeScripts(): { mayor: DialogueScript; luna: DialogueScript; mina: Dia
 interface Props { onExit: () => void; }
 
 export function TheWrongChoiceRoot({ onExit }: Props) {
+  const [mode, setMode] = useState<'story' | 'world'>('story');
   const [state, setState] = useState<GameState>(() => loadState());
   const [dialogue, setDialogue] = useState<{ title: string; script: DialogueScript; node: string } | null>(null);
   const [questOpen, setQuestOpen] = useState(false);
@@ -201,6 +203,26 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
     { id: 'mina', name: '상점 주인 미나', x: 810, y: 410, color: '#9f1239', accent: '#fda4af', script: scripts.mina, startNode: () => 'start' },
     { id: 'elder', name: '어르신 준', x: 760, y: 565, color: '#78350f', accent: '#e5e7eb', script: scripts.elder, startNode: () => 'start' },
   ], [scripts]);
+
+  const npcRuntimeRef = useRef<Record<string, { x: number; y: number; vx: number; vy: number; dir: number; nextDecisionAt: number; state: 'idle' | 'wander' | 'talk'; homeX: number; homeY: number; speed: number; radius: number }>>({});
+  useEffect(() => {
+    const prev = npcRuntimeRef.current;
+    const next: typeof prev = {};
+    const profile = (id: string) => {
+      if (id === 'mayor') return { speed: 22, radius: 90 };      // 광장 주변 순찰
+      if (id === 'luna') return { speed: 28, radius: 110 };      // 공원 주변 활발히 이동
+      if (id === 'mina') return { speed: 24, radius: 100 };      // 상점/광장 주변 이동
+      if (id === 'elder') return { speed: 14, radius: 55 };      // 정류장 근처 느리게 이동
+      return { speed: 20, radius: 80 };
+    };
+    for (const n of npcs) {
+      const old = prev[n.id];
+      const p = profile(n.id);
+      next[n.id] = old ?? { x: n.x, y: n.y, vx: 0, vy: 0, dir: Math.random() * Math.PI * 2, nextDecisionAt: 0, state: 'wander', homeX: n.x, homeY: n.y, speed: p.speed, radius: p.radius } as any;
+      if (next[n.id] && (next[n.id] as any).radius == null) (next[n.id] as any).radius = p.radius;
+    }
+    npcRuntimeRef.current = next;
+  }, [npcs]);
 
   const solids = useMemo<Solid[]>(() => [
     { id: 'townhall', x: 450, y: 120, w: 180, h: 130, kind: 'building', label: '마을회관', color: '#7c2d12', roof: '#b45309' },
@@ -281,12 +303,18 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
   const openDialogue = useCallback((title: string, script: DialogueScript, node: string) => {
     setDialogue({ title, script, node });
   }, []);
+  const getNpcPos = useCallback((id: string, fallbackX: number, fallbackY: number) => {
+    const r = npcRuntimeRef.current[id];
+    return r ? { x: r.x, y: r.y } : { x: fallbackX, y: fallbackY };
+  }, []);
+
   const tryInteract = useCallback(() => {
     const s = stateRef.current;
     const p = s.player;
     const near = (x: number, y: number) => Math.hypot(p.x - x, p.y - y) < 52;
     for (const npc of npcs) {
-      if (near(npc.x, npc.y)) { openDialogue(npc.name, npc.script, npc.startNode(s)); return; }
+      const pos = npcRuntimeRef.current[npc.id] || { x: npc.x, y: npc.y };
+      if (near(pos.x, pos.y)) { openDialogue(npc.name, npc.script, npc.startNode(s)); return; }
     }
     for (const item of visibleInteractables(s)) {
       const cx = item.x + item.w / 2;
@@ -382,9 +410,66 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
       }
 
       const cur = stateRef.current;
+      // NPC AI movement
+      if (!dialogueRef.current && !questOpenRef.current) {
+        const rt = npcRuntimeRef.current;
+        for (const npc of npcs) {
+          const r = rt[npc.id];
+          if (!r) continue;
+          if (time >= r.nextDecisionAt) {
+            const roll = Math.random();
+            // NPC별 AI 성향
+            const idleChance = npc.id === 'elder' ? 0.45 : npc.id === 'mayor' ? 0.32 : npc.id === 'luna' ? 0.18 : 0.28;
+            const idleMin = npc.id === 'elder' ? 1400 : npc.id === 'mayor' ? 1000 : 700;
+            const idleMax = npc.id === 'elder' ? 2600 : npc.id === 'mayor' ? 1800 : 1400;
+            const moveMin = npc.id === 'luna' ? 900 : npc.id === 'elder' ? 700 : 700;
+            const moveMax = npc.id === 'luna' ? 1800 : npc.id === 'elder' ? 1200 : 1500;
+            if (roll < idleChance) { r.state = 'idle'; r.vx = 0; r.vy = 0; r.nextDecisionAt = time + idleMin + Math.random() * (idleMax - idleMin); }
+            else {
+              r.state = 'wander';
+              const toHomeX = r.homeX - r.x; const toHomeY = r.homeY - r.y;
+              const homeDist = Math.hypot(toHomeX, toHomeY);
+              const maxR = (r as any).radius ?? 90;
+              let ang = Math.random() * Math.PI * 2;
+              // 미나: 상점/광장 쪽으로 더 오가게
+              if (npc.id === 'mina' && Math.random() < 0.35) ang = Math.atan2(360 - r.y, 620 - r.x) + (Math.random() - 0.5) * 0.7;
+              // 루나: 공원 안쪽을 더 활발히 배회
+              if (npc.id === 'luna' && Math.random() < 0.25) ang = Math.atan2(210 - r.y, 220 - r.x) + (Math.random() - 0.5) * 1.0;
+              // 시장: 광장 주변 순찰
+              if (npc.id === 'mayor' && Math.random() < 0.25) ang = Math.atan2(330 - r.y, 540 - r.x) + (Math.random() - 0.5) * 0.9;
+              if (homeDist > maxR) ang = Math.atan2(toHomeY, toHomeX) + (Math.random() - 0.5) * 0.6;
+              r.dir = ang; const sp = r.speed * (0.4 + Math.random() * 0.6);
+              r.vx = Math.cos(ang) * sp; r.vy = Math.sin(ang) * sp;
+              r.nextDecisionAt = time + moveMin + Math.random() * (moveMax - moveMin);
+            }
+          }
+          if (r.state === 'wander') {
+            const nx = r.x + r.vx * dt;
+            const ny = r.y + r.vy * dt;
+            const tryNpcMove = (px: number, py: number) => {
+              const box = { x: px - 12, y: py - 8, w: 24, h: 24 };
+              for (const solid of visibleSolids(cur)) {
+                if (solid.kind === 'wall' || solid.kind === 'building' || solid.kind === 'tree' || solid.kind === 'water') {
+                  if (overlap(box.x, box.y, box.w, box.h, solid.x, solid.y, solid.w, solid.h)) return false;
+                }
+              }
+              return px > 30 && px < W - 30 && py > 30 && py < H - 30;
+            };
+            let moved = false;
+            if (tryNpcMove(nx, r.y)) { r.x = nx; moved = true; }
+            if (tryNpcMove(r.x, ny)) { r.y = ny; moved = true; }
+            if (!moved) { r.dir += Math.PI * 0.7; r.vx = Math.cos(r.dir) * r.speed * 0.4; r.vy = Math.sin(r.dir) * r.speed * 0.4; r.nextDecisionAt = time + 300; }
+          }
+        }
+      } else {
+        // pause NPCs when talking/menu open
+        for (const npc of npcs) { const r = npcRuntimeRef.current[npc.id]; if (r) { r.vx = 0; r.vy = 0; r.state = 'idle'; r.nextDecisionAt = Math.max(r.nextDecisionAt, time + 300); } }
+      }
+
       let hint: string | null = null;
       for (const npc of npcs) {
-        if (Math.hypot(cur.player.x - npc.x, cur.player.y - npc.y) < 52) { hint = `E: ${npc.name}와 대화`; break; }
+        const pos = npcRuntimeRef.current[npc.id] || npc;
+        if (Math.hypot(cur.player.x - pos.x, cur.player.y - pos.y) < 52) { hint = `E: ${npc.name}와 대화`; break; }
       }
       if (!hint) {
         for (const item of visibleInteractables(cur)) {
@@ -550,37 +635,41 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
   }
 
   function drawNpc(ctx: CanvasRenderingContext2D, npc: Npc, t: number, s: GameState) {
-    const bob = Math.sin(t * 2 + npc.x) * 1.5;
-    ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.beginPath(); ctx.ellipse(npc.x, npc.y + 20, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
+    const rp = npcRuntimeRef.current[npc.id];
+    const nx = rp ? rp.x : npc.x;
+    const ny = rp ? rp.y : npc.y;
+    const moving = rp ? (rp.state === 'wander' && (Math.abs(rp.vx) + Math.abs(rp.vy) > 0.5)) : false;
+    const bob = Math.sin(t * (moving ? 5 : 2) + nx) * (moving ? 2.2 : 1.5);
+    ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.beginPath(); ctx.ellipse(nx, ny + 20, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#2f2a28'; ctx.lineWidth = 3; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(npc.x - 4, npc.y + 10 + bob); ctx.lineTo(npc.x - 5, npc.y + 19); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(npc.x + 4, npc.y + 10 + bob); ctx.lineTo(npc.x + 5, npc.y + 19); ctx.stroke();
-    ctx.fillStyle = npc.color; roundRect(ctx, npc.x - 12, npc.y - 4 + bob, 24, 20, 7); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(nx - 4, ny + 10 + bob); ctx.lineTo(nx - 5, ny + 19); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(nx + 4, ny + 10 + bob); ctx.lineTo(nx + 5, ny + 19); ctx.stroke();
+    ctx.fillStyle = npc.color; roundRect(ctx, nx - 12, ny - 4 + bob, 24, 20, 7); ctx.fill();
     ctx.strokeStyle = npc.color; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(npc.x - 11, npc.y + 2 + bob); ctx.lineTo(npc.x - 16, npc.y + 10 + bob); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(npc.x + 11, npc.y + 2 + bob); ctx.lineTo(npc.x + 16, npc.y + 10 + bob); ctx.stroke();
-    ctx.fillStyle = '#f6d7c3'; ctx.beginPath(); ctx.arc(npc.x - 16, npc.y + 11 + bob, 2.2, 0, Math.PI * 2); ctx.arc(npc.x + 16, npc.y + 11 + bob, 2.2, 0, Math.PI * 2); ctx.fill();
-    const hy = npc.y - 16 + bob;
-    ctx.fillStyle = '#f6d7c3'; ctx.beginPath(); ctx.arc(npc.x, hy, 10.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(nx - 11, ny + 2 + bob); ctx.lineTo(nx - 16, ny + 10 + bob); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(nx + 11, ny + 2 + bob); ctx.lineTo(nx + 16, ny + 10 + bob); ctx.stroke();
+    ctx.fillStyle = '#f6d7c3'; ctx.beginPath(); ctx.arc(nx - 16, ny + 11 + bob, 2.2, 0, Math.PI * 2); ctx.arc(nx + 16, ny + 11 + bob, 2.2, 0, Math.PI * 2); ctx.fill();
+    const hy = ny - 16 + bob;
+    ctx.fillStyle = '#f6d7c3'; ctx.beginPath(); ctx.arc(nx, hy, 10.5, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = npc.accent;
-    ctx.beginPath(); ctx.arc(npc.x, hy - 1, 11, Math.PI, 0); ctx.quadraticCurveTo(npc.x + 11, hy + 5, npc.x + 7, hy + 2); ctx.quadraticCurveTo(npc.x, hy - 2, npc.x - 7, hy + 2); ctx.quadraticCurveTo(npc.x - 11, hy + 5, npc.x - 11, hy - 1); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#2f2a28'; ctx.beginPath(); ctx.arc(npc.x - 3.2, hy + 1.2, 1.35, 0, Math.PI * 2); ctx.arc(npc.x + 3.2, hy + 1.2, 1.35, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(npc.x - 3.6, hy + 0.7, 0.5, 0, Math.PI * 2); ctx.arc(npc.x + 2.8, hy + 0.7, 0.5, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#8b5e5a'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(npc.x, hy + 4.8, 2.3, 0.12 * Math.PI, 0.88 * Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.arc(nx, hy - 1, 11, Math.PI, 0); ctx.quadraticCurveTo(nx + 11, hy + 5, nx + 7, hy + 2); ctx.quadraticCurveTo(nx, hy - 2, nx - 7, hy + 2); ctx.quadraticCurveTo(nx - 11, hy + 5, nx - 11, hy - 1); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#2f2a28'; ctx.beginPath(); ctx.arc(nx - 3.2, hy + 1.2, 1.35, 0, Math.PI * 2); ctx.arc(nx + 3.2, hy + 1.2, 1.35, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(nx - 3.6, hy + 0.7, 0.5, 0, Math.PI * 2); ctx.arc(nx + 2.8, hy + 0.7, 0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#8b5e5a'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(nx, hy + 4.8, 2.3, 0.12 * Math.PI, 0.88 * Math.PI); ctx.stroke();
     if (npc.id === 'elder') {
       ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(npc.x - 3.2, hy + 1.2, 2.8, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(npc.x + 3.2, hy + 1.2, 2.8, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(npc.x - 0.5, hy + 1.2); ctx.lineTo(npc.x + 0.5, hy + 1.2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(nx - 3.2, hy + 1.2, 2.8, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(nx + 3.2, hy + 1.2, 2.8, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(nx - 0.5, hy + 1.2); ctx.lineTo(nx + 0.5, hy + 1.2); ctx.stroke();
     }
     ctx.fillStyle = 'rgba(15,23,42,0.78)'; const label = npc.name; ctx.font = '10px sans-serif'; const tw = ctx.measureText(label).width;
-    roundRect(ctx, npc.x - tw / 2 - 6, npc.y - 44 + bob, tw + 12, 15, 7); ctx.fill();
-    ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'center'; ctx.fillText(label, npc.x, npc.y - 33 + bob); ctx.textAlign = 'start';
+    roundRect(ctx, nx - tw / 2 - 6, ny - 44 + bob, tw + 12, 15, 7); ctx.fill();
+    ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'center'; ctx.fillText(label, nx, ny - 33 + bob); ctx.textAlign = 'start';
     const hasQuestForNpc = (npc.id === 'mayor' && hasQuest(s, 'factory', 'active')) || (npc.id === 'luna' && hasQuest(s, 'park', 'active')) || (npc.id === 'mina' && hasQuest(s, 'crime', 'active')) || (npc.id === 'elder' && hasQuest(s, 'elder', 'active'));
     if (hasQuestForNpc) {
-      const by = npc.y - 56 + bob + Math.sin(t * 4) * 2;
-      ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(npc.x, by, 8, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#78350f'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', npc.x, by + 4); ctx.textAlign = 'start';
+      const by = ny - 56 + bob + Math.sin(t * 4) * 2;
+      ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(nx, by, 8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#78350f'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', nx, by + 4); ctx.textAlign = 'start';
     }
   }
 
@@ -623,7 +712,11 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
     ctx.closePath();
   }
 
-﻿  const activeNode = dialogue ? dialogue.script[dialogue.node] : null;
+﻿  if (mode === 'world') {
+    return <WorldSandboxRoot onExit={() => setMode('story')} exitLabel="스토리로" title="THE WRONG CHOICE: WORLD EDIT" subtitle="카메라로 세계를 둘러보며 지형·건물·생명체·재난을 배치하는 신 모드" />;
+  }
+
+  const activeNode = dialogue ? dialogue.script[dialogue.node] : null;
   const activeChoices = activeNode ? activeNode.choices(state) : [];
   const activeText = activeNode ? activeNode.text(state) : '';
 
@@ -651,6 +744,9 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button onClick={() => { saveState(stateRef.current); setMode('world'); }} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-cyan-900/60 hover:bg-cyan-800 border border-cyan-700 text-sm">
+              <Globe size={16} /> 월드 편집
+            </button>
             <button onClick={() => setQuestOpen((v) => !v)} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-900/60 hover:bg-emerald-800 border border-emerald-700 text-sm">
               <BookOpen size={16} /> 퀘스트 (Q)
             </button>
