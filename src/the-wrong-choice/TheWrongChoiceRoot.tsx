@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, RotateCcw, Save, X } from 'lucide-react';
+import { createInitialSimState, tickSim, getStageLabel, type SimState } from './sim';
 
 type Direction = 'down' | 'up' | 'left' | 'right';
 type Stats = { economy: number; happiness: number; environment: number; crime: number; development: number };
@@ -28,6 +29,7 @@ interface GameState {
   player: { x: number; y: number; dir: Direction; speed: number };
   log: string[];
   savedAt: number | null;
+  sim: SimState;
 }
 
 const W = 1120;
@@ -61,6 +63,7 @@ function makeInitialState(): GameState {
     player: { x: 540, y: 470, dir: 'down', speed: 155 },
     log: ['작은 마을 에덴에 도착했습니다. 주민들과 대화해 보세요. (E/Space로 상호작용)'],
     savedAt: null,
+    sim: createInitialSimState(),
   };
 }
 
@@ -68,9 +71,11 @@ function loadState(): GameState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return makeInitialState();
-    const parsed = JSON.parse(raw) as GameState;
+    const parsed = JSON.parse(raw) as Partial<GameState>;
     if (!parsed?.stats || !parsed?.flags || !parsed?.quests || !parsed?.player) return makeInitialState();
     const base = makeInitialState();
+    const simBase = base.sim;
+    const simParsed = (parsed.sim as Partial<SimState> | undefined) ?? undefined;
     return {
       ...base,
       ...parsed,
@@ -78,7 +83,19 @@ function loadState(): GameState {
       flags: { ...base.flags, ...parsed.flags },
       player: { ...base.player, ...parsed.player },
       log: Array.isArray(parsed.log) ? parsed.log.slice(0, 6) : base.log,
-      quests: base.quests.map((q) => parsed.quests.find((p) => p.id === q.id) ?? q),
+      quests: base.quests.map((q) => (parsed.quests as QuestState[] | undefined)?.find((p) => p.id === q.id) ?? q),
+      sim: simParsed ? {
+        ...simBase,
+        ...simParsed,
+        humans: Array.isArray(simParsed.humans) ? simParsed.humans : simBase.humans,
+        resources: Array.isArray(simParsed.resources) ? simParsed.resources : simBase.resources,
+        villages: Array.isArray(simParsed.villages) ? simParsed.villages : simBase.villages,
+        buildings: Array.isArray(simParsed.buildings) ? simParsed.buildings : simBase.buildings,
+        notices: Array.isArray(simParsed.notices) ? simParsed.notices : simBase.notices,
+        selectedVillageId: typeof simParsed.selectedVillageId === 'string' ? simParsed.selectedVillageId : null,
+        tick: typeof simParsed.tick === 'number' ? simParsed.tick : 0,
+        nextId: typeof simParsed.nextId === 'number' ? simParsed.nextId : simBase.nextId,
+      } : simBase,
     };
   } catch { return makeInitialState(); }
 }
@@ -178,6 +195,7 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
   const rafRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
   const chooseDialogueRef = useRef<(choice: DialogueChoice) => void>(() => {});
+  const simAccRef = useRef(0);
 
   useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => { dialogueRef.current = dialogue; }, [dialogue]);
@@ -375,6 +393,19 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
         }
       }
 
+      // sim tick (문명 발전 시뮬레이션)
+      simAccRef.current += dt;
+      if (simAccRef.current >= 0.8) {
+        const step = simAccRef.current;
+        simAccRef.current = 0;
+        const base = stateRef.current;
+        const nextSim = tickSim(base.sim, step);
+        const nextState = { ...base, sim: nextSim };
+        stateRef.current = nextState;
+        // UI 갱신은 저빈도로(패널/정보 표시용)
+        setState(nextState);
+      }
+
       const cur = stateRef.current;
       // hint
       let hint: string | null = null;
@@ -386,6 +417,11 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
           const cx = item.x + item.w / 2;
           const cy = item.y + item.h / 2;
           if (Math.hypot(cur.player.x - cx, cur.player.y - cy) < 52) { hint = item.prompt; break; }
+        }
+      }
+      if (!hint) {
+        for (const v of cur.sim.villages) {
+          if (Math.hypot(cur.player.x - v.x, cur.player.y - v.y) < 70) { hint = `마을: ${v.name} (클릭해서 정보 보기)`; break; }
         }
       }
       setInteractHint((prev) => (prev === hint ? prev : hint));
@@ -434,6 +470,7 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
     }
     for (const solid of visibleSolids(s)) drawSolid(ctx, solid, s);
     for (const item of visibleInteractables(s)) drawInteractable(ctx, item, t);
+    drawSimWorld(ctx, s, t);
     for (const npc of npcs) drawNpc(ctx, npc, t, s);
     drawPlayer(ctx, s.player, t);
 
@@ -452,6 +489,106 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
     g.addColorStop(1, 'rgba(0,0,0,0.35)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
+  }
+
+  function drawSimWorld(ctx: CanvasRenderingContext2D, s: GameState, t: number) {
+    const sim = s.sim;
+    // resource nodes
+    for (const r of sim.resources) {
+      if (r.amount <= 0.5) continue;
+      const ratio = Math.max(0.25, r.amount / r.max);
+      if (r.type === 'wood') {
+        ctx.fillStyle = '#6b4a2d'; ctx.fillRect(r.x - 3, r.y + 2, 6, 10);
+        ctx.fillStyle = '#3f8f46'; ctx.beginPath(); ctx.arc(r.x, r.y - 2, 9 * ratio + 4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#7ed08a'; ctx.beginPath(); ctx.arc(r.x - 3, r.y - 5, 4 * ratio + 1.5, 0, Math.PI * 2); ctx.fill();
+      } else if (r.type === 'stone') {
+        ctx.fillStyle = '#7b7f87'; roundRect(ctx, r.x - 10, r.y - 4, 20, 12, 4); ctx.fill();
+        ctx.fillStyle = '#a1a7b0'; roundRect(ctx, r.x - 6, r.y - 9, 12, 9, 3); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fillRect(r.x - 4, r.y - 7, 4, 2);
+      } else {
+        // food (bush/berry)
+        ctx.fillStyle = '#5f9a45'; ctx.beginPath(); ctx.arc(r.x, r.y, 9 * ratio + 3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#86c96a'; ctx.beginPath(); ctx.arc(r.x - 4, r.y - 3, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ef4444';
+        for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(r.x - 4 + i * 4, r.y + (i % 2) * 3, 1.8, 0, Math.PI * 2); ctx.fill(); }
+      }
+      // amount bar
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(r.x - 10, r.y + 13, 20, 3);
+      ctx.fillStyle = r.type === 'wood' ? '#86efac' : r.type === 'stone' ? '#cbd5e1' : '#fca5a5';
+      ctx.fillRect(r.x - 10, r.y + 13, 20 * (r.amount / r.max), 3);
+    }
+
+    // villages and buildings
+    for (const v of sim.villages) {
+      const selected = sim.selectedVillageId === v.id;
+      // territory
+      ctx.fillStyle = selected ? 'rgba(251,191,36,0.12)' : 'rgba(255,255,255,0.06)';
+      ctx.beginPath(); ctx.ellipse(v.x, v.y, 62, 42, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = selected ? 'rgba(251,191,36,0.9)' : 'rgba(255,255,255,0.25)';
+      ctx.lineWidth = selected ? 2.5 : 1.5;
+      ctx.stroke();
+
+      // center marker
+      ctx.fillStyle = '#d97706';
+      ctx.beginPath(); ctx.arc(v.x, v.y, 5, 0, Math.PI * 2); ctx.fill();
+
+      // village name / stage
+      ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
+      const label = `${v.name} (${getStageLabel(v.stage)})`;
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(15,23,42,0.82)';
+      roundRect(ctx, v.x - tw / 2 - 7, v.y - 46, tw + 14, 18, 8); ctx.fill();
+      ctx.fillStyle = '#fde68a'; ctx.fillText(label, v.x, v.y - 33);
+      ctx.fillStyle = '#e2e8f0'; ctx.font = '10px sans-serif'; ctx.fillText(`인구 ${v.population}`, v.x, v.y - 18);
+      ctx.textAlign = 'start';
+    }
+
+    for (const b of sim.buildings) {
+      const v = sim.villages.find((vv) => vv.id === b.villageId);
+      const stage = v?.stage ?? 'settlement';
+      const scale = stage === 'city' ? 1.25 : stage === 'developed_village' ? 1.1 : 1;
+      if (b.type === 'house') {
+        ctx.fillStyle = '#8b5a3c'; roundRect(ctx, b.x - 10 * scale, b.y - 6 * scale, 20 * scale, 16 * scale, 3); ctx.fill();
+        ctx.fillStyle = '#c2410c'; ctx.beginPath(); ctx.moveTo(b.x - 13 * scale, b.y - 5 * scale); ctx.lineTo(b.x, b.y - 18 * scale); ctx.lineTo(b.x + 13 * scale, b.y - 5 * scale); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#fde68a'; ctx.fillRect(b.x - 3, b.y + 1, 6, 8);
+      } else if (b.type === 'warehouse') {
+        ctx.fillStyle = '#64748b'; roundRect(ctx, b.x - 12 * scale, b.y - 8 * scale, 24 * scale, 18 * scale, 3); ctx.fill();
+        ctx.fillStyle = '#475569'; ctx.fillRect(b.x - 12 * scale, b.y - 8 * scale, 24 * scale, 5 * scale);
+        ctx.fillStyle = '#cbd5e1'; ctx.fillRect(b.x - 4, b.y + 1, 8, 9);
+      } else {
+        // farm
+        ctx.fillStyle = '#a16207'; roundRect(ctx, b.x - 14 * scale, b.y - 4 * scale, 28 * scale, 14 * scale, 3); ctx.fill();
+        for (let i = 0; i < 4; i++) {
+          ctx.fillStyle = i % 2 === 0 ? '#65a30d' : '#84cc16';
+          ctx.fillRect(b.x - 11 + i * 6, b.y - 1, 4, 9);
+        }
+      }
+    }
+
+    // humans
+    for (const h of sim.humans) {
+      const bob = Math.sin(t * 6 + h.x * 0.1) * 1.2;
+      const moving = Math.abs(h.vx) + Math.abs(h.vy) > 0.5 || h.task === 'gather' || h.task === 'return';
+      const leg = moving ? Math.sin(t * 10 + h.x) * 1.8 : 0;
+      // shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.beginPath(); ctx.ellipse(h.x, h.y + 8, 5, 2.2, 0, 0, Math.PI*2); ctx.fill();
+      // legs
+      ctx.strokeStyle = '#57534e'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(h.x - 1.8, h.y + 3 + bob); ctx.lineTo(h.x - 2.5 - leg, h.y + 8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(h.x + 1.8, h.y + 3 + bob); ctx.lineTo(h.x + 2.5 + leg, h.y + 8); ctx.stroke();
+      // body
+      ctx.fillStyle = h.villageId ? '#0f766e' : '#64748b';
+      roundRect(ctx, h.x - 4.5, h.y - 3 + bob, 9, 8, 3); ctx.fill();
+      // head
+      ctx.fillStyle = '#f6d7c3'; ctx.beginPath(); ctx.arc(h.x, h.y - 7 + bob, 3.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#6b4f3a'; ctx.beginPath(); ctx.arc(h.x, h.y - 8.2 + bob, 3.9, Math.PI, 0); ctx.fill();
+      // carry indicator
+      const carried = h.carry.wood + h.carry.stone + h.carry.food;
+      if (carried > 0) {
+        ctx.fillStyle = h.carry.food >= h.carry.wood && h.carry.food >= h.carry.stone ? '#fb7185' : h.carry.wood >= h.carry.stone ? '#84cc16' : '#cbd5e1';
+        ctx.fillRect(h.x + 4, h.y - 6 + bob, 3, 3);
+      }
+    }
   }
 
   function drawDeco(ctx: CanvasRenderingContext2D, d: Deco, t: number, s: GameState) {
@@ -799,6 +936,30 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
     showToast('새 게임을 시작했습니다.');
   };
 
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const x = (e.clientX - rect.left) * scaleX;
+    const y = (e.clientY - rect.top) * scaleY;
+    const s = stateRef.current;
+    let picked: string | null = null;
+    for (const v of s.sim.villages) {
+      if (Math.hypot(x - v.x, y - v.y) < 55) { picked = v.id; break; }
+    }
+    if (picked !== s.sim.selectedVillageId) {
+      const next = { ...s, sim: { ...s.sim, selectedVillageId: picked } };
+      stateRef.current = next;
+      setState(next);
+    } else if (picked) {
+      const next = { ...s, sim: { ...s.sim, selectedVillageId: null } };
+      stateRef.current = next;
+      setState(next);
+    }
+  };
+
   const activeQuests = state.quests.filter((q) => q.status === 'active');
   const completedQuests = state.quests.filter((q) => q.status === 'completed');
 
@@ -821,7 +982,7 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
 
       <div className="w-full max-w-[1500px] grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-3">
         <div className="relative rounded-2xl overflow-hidden border border-amber-900/40 shadow-2xl bg-black">
-          <canvas ref={canvasRef} width={W} height={H} className="w-full h-auto block" style={{ imageRendering: 'pixelated' }} />
+          <canvas ref={canvasRef} width={W} height={H} onClick={handleCanvasClick} className="w-full h-auto block cursor-pointer" style={{ imageRendering: 'pixelated' }} />
           {interactHint && !dialogue && (
             <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-black/75 border border-amber-300/30 text-amber-100 text-sm font-semibold">
               {interactHint}
@@ -928,6 +1089,37 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
               <div>치안 정책: {state.flags.crimePolicy === 'none' ? '미결정' : state.flags.crimePolicy === 'patrol' ? '순찰 강화' : '커뮤니티 프로그램'}</div>
               <div>공원 정리: {state.flags.parkQuestDone ? '완료' : state.flags.parkQuestAccepted ? '진행 중' : '미시작'}</div>
               <div>어르신 돕기: {state.flags.elderHelped ? '완료' : '미완료'}</div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-slate-950/70 p-4">
+            <h2 className="font-bold text-amber-200 mb-2">문명 시뮬레이션</h2>
+            <div className="text-xs text-slate-300 space-y-1 mb-3">
+              <div>인간: {state.sim.humans.length}명 / 마을: {state.sim.villages.length}개</div>
+              <div>자원 노드: {state.sim.resources.filter((r) => r.amount > 0.5).length}개</div>
+              <div className="text-slate-400">마을을 클릭하면 상세 정보를 볼 수 있습니다.</div>
+            </div>
+            {(() => {
+              const v = state.sim.villages.find((x) => x.id === state.sim.selectedVillageId) ?? null;
+              if (!v) return <div className="text-xs text-slate-500">선택된 마을이 없습니다. (지도에서 마을 클릭)</div>;
+              const buildings = state.sim.buildings.filter((b) => b.villageId === v.id);
+              const houses = buildings.filter((b) => b.type === 'house').length;
+              const farms = buildings.filter((b) => b.type === 'farm').length;
+              const warehouses = buildings.filter((b) => b.type === 'warehouse').length;
+              return (
+                <div className="rounded-xl border border-amber-300/20 bg-slate-900/70 p-3 text-xs text-slate-200 space-y-1">
+                  <div className="font-semibold text-amber-200 text-sm">{v.name}</div>
+                  <div>발전 단계: {getStageLabel(v.stage)}</div>
+                  <div>인구수: {v.population}명</div>
+                  <div>보유 자원: 나무 {Math.floor(v.resources.wood)} / 돌 {Math.floor(v.resources.stone)} / 식량 {Math.floor(v.resources.food)}</div>
+                  <div>건물 수: {buildings.length}개 (집 {houses}, 창고 {warehouses}, 농장 {farms})</div>
+                </div>
+              );
+            })()}
+            <div className="mt-3 space-y-1 max-h-28 overflow-auto">
+              {state.sim.notices.slice(0, 4).map((n, i) => (
+                <div key={i} className="text-[11px] text-slate-400 border-l-2 border-emerald-400/30 pl-2">{n}</div>
+              ))}
             </div>
           </div>
         </div>
