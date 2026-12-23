@@ -296,8 +296,12 @@ export function tickSim(prev: SimState, dt: number): SimState {
 
     // pick a task
     if (h.cooldown <= 0) {
-      if (h.carry.wood + h.carry.stone + h.carry.food >= 8 && village) {
+      const carried = h.carry.wood + h.carry.stone + h.carry.food;
+      if (carried >= 8 && village) {
         h.task = 'return'; h.targetId = village.id;
+      } else if (carried >= 8 && !village) {
+        // 소속 마을이 없으면 들고 있는 자원을 들고 떠돌며 정착지를 기다린다.
+        h.task = 'wander'; h.targetId = null; h.cooldown = 1.0;
       } else if (!h.targetId || h.task === 'wander') {
         // choose needed resource
         let need: SimResourceType | undefined;
@@ -329,8 +333,11 @@ export function tickSim(prev: SimState, dt: number): SimState {
           r.amount -= take;
           h.carry[r.type] += take;
           h.cooldown = 1.2;
-          if (h.carry.wood + h.carry.stone + h.carry.food >= 8 && village) {
+          const carried = h.carry.wood + h.carry.stone + h.carry.food;
+          if (carried >= 8 && village) {
             h.task = 'return'; h.targetId = village.id;
+          } else if (carried >= 8 && !village) {
+            h.task = 'wander'; h.targetId = null;
           } else {
             h.task = 'wander'; h.targetId = null;
           }

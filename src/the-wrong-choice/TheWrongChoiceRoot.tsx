@@ -91,7 +91,7 @@ function loadState(): GameState {
         resources: Array.isArray(simParsed.resources) ? simParsed.resources : simBase.resources,
         villages: Array.isArray(simParsed.villages) ? simParsed.villages : simBase.villages,
         buildings: Array.isArray(simParsed.buildings) ? simParsed.buildings : simBase.buildings,
-        notices: Array.isArray(simParsed.notices) ? simParsed.notices : simBase.notices,
+        notices: Array.isArray(simParsed.notices) ? simParsed.notices.slice(0, 8) : simBase.notices,
         selectedVillageId: typeof simParsed.selectedVillageId === 'string' ? simParsed.selectedVillageId : null,
         tick: typeof simParsed.tick === 'number' ? simParsed.tick : 0,
         nextId: typeof simParsed.nextId === 'number' ? simParsed.nextId : simBase.nextId,
@@ -196,6 +196,7 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
   const toastTimerRef = useRef<number | null>(null);
   const chooseDialogueRef = useRef<(choice: DialogueChoice) => void>(() => {});
   const simAccRef = useRef(0);
+  const simSaveAccRef = useRef(0);
 
   useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => { dialogueRef.current = dialogue; }, [dialogue]);
@@ -402,8 +403,12 @@ export function TheWrongChoiceRoot({ onExit }: Props) {
         const nextSim = tickSim(base.sim, step);
         const nextState = { ...base, sim: nextSim };
         stateRef.current = nextState;
-        // UI 갱신은 저빈도로(패널/정보 표시용)
         setState(nextState);
+        simSaveAccRef.current += step;
+        if (simSaveAccRef.current >= 8) {
+          simSaveAccRef.current = 0;
+          saveState(nextState);
+        }
       }
 
       const cur = stateRef.current;
