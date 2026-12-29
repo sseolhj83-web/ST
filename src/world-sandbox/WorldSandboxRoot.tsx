@@ -681,8 +681,24 @@ export function WorldSandboxRoot({ onExit, exitLabel = '허브로', title = 'WOR
     ctx.fillText('북부 설원', 1100, 140); ctx.fillText('서부 해역', 150, 800); ctx.fillText('중앙 산맥', 1120, 520); ctx.fillText('녹색 평원', 760, 760); ctx.fillText('동부 사막', 1900, 1180); ctx.fillText('화산 지대', 1980, 1250);
     ctx.restore();
 
+    // objects sorted by y
     const sorted = [...w.objects].sort((a, b) => a.y - b.y);
     for (const obj of sorted) { const def = DEF_BY_ID[obj.defId]; if (!def) continue; if (obj.x < minX - 120 || obj.x > maxX + 120 || obj.y < minY - 120 || obj.y > maxY + 120) continue; drawObject(ctx, def, obj.x, obj.y); }
+
+    // life agents (NPC/creatures) - each moves with its own AI
+    const sortedAgents = [...(w.agents || [])].sort((a, b) => a.y - b.y);
+    for (const ag of sortedAgents) {
+      if (ag.x < minX - 80 || ag.x > maxX + 80 || ag.y < minY - 80 || ag.y > maxY + 80) continue;
+      const def = DEF_BY_ID[ag.defId];
+      if (!def) continue;
+      const moving = ag.state === 'wander' || ag.state === 'flee';
+      const bob = Math.sin(time / 180 + ag.x * 0.7 + ag.y * 0.3) * (moving ? 2.2 : 0.8);
+      drawObject(ctx, def, ag.x, ag.y + bob);
+      if (ag.state === 'flee') {
+        ctx.fillStyle = '#fb7185';
+        ctx.beginPath(); ctx.arc(ag.x, ag.y + bob - (def.h || 24) * 0.55, 2.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
 
     const now = performance.now();
     for (const f of fx) { const age = (now - f.startedAt) / 1000; const dur = f.duration / 1000; if (age < 0 || age > dur + 1.2) continue; drawDisasterFx(ctx, f, age, dur, time); }
@@ -712,6 +728,8 @@ export function WorldSandboxRoot({ onExit, exitLabel = '허브로', title = 'WOR
     const viewW = (vw / cam.zoom) * (mw / MAP_W); const viewH = (vh / cam.zoom) * (mh / MAP_H);
     const vx = mx + (cam.x / MAP_W) * mw - viewW / 2; const vy = my + (cam.y / MAP_H) * mh - viewH / 2;
     ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 1.5; ctx.strokeRect(vx, vy, viewW, viewH);
+    ctx.fillStyle = '#fda4af';
+    for (const ag of (w.agents||[])) { const ax = mx + (ag.x / MAP_W) * mw; const ay = my + (ag.y / MAP_H) * mh; ctx.fillRect(ax-1, ay-1, 2, 2); }
     ctx.fillStyle = '#e2e8f0'; ctx.font = '10px sans-serif'; ctx.fillText('미니맵', mx + 8, my + 14);
     ctx.restore();
   }
